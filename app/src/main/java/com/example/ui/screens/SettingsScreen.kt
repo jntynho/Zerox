@@ -457,6 +457,10 @@ fun SettingsScreen(
                                     onNavBarDiffusionChange = { next ->
                                         viewModel.updateSettings { it.copy(navBarActiveTabIntensity = next.coerceIn(0f, 1f)) }
                                     },
+                                    navBarReducedTransparency = currentSettings.navBarActiveTabBlurDp == 1,
+                                    onNavBarReducedTransparencyChange = { enabled ->
+                                        viewModel.updateSettings { it.copy(navBarActiveTabBlurDp = if (enabled) 1 else 16) }
+                                    },
                                     heroModeEnabled = currentSettings.heroModeEnabled,
                                     heroCatalogCount = heroCatalogCount,
                                     onOpenHeroMode = { navigateToSection(SettingsSection.HERO_MODE) },

@@ -1097,6 +1097,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                         selectedId = selectedTabId,
                                         scrollState = liquidDroidScrollState,
                                         diffusion = currentSettings.navBarActiveTabIntensity,
+                                        reducedTransparency = currentSettings.navBarActiveTabBlurDp == 1,
                                         onItemSelected = handleTabSelected,
                                         onItemReselected = handleTabReselected
                                     )

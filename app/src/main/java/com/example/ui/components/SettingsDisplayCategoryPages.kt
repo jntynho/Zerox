@@ -73,6 +73,8 @@ fun SettingsDisplayThemeColorsPage(
     onNavBarStyleChange: (String) -> Unit = {},
     navBarDiffusion: Float = 0.5f,
     onNavBarDiffusionChange: (Float) -> Unit = {},
+    navBarReducedTransparency: Boolean = false,
+    onNavBarReducedTransparencyChange: (Boolean) -> Unit = {},
     heroModeEnabled: Boolean = false,
     heroCatalogCount: Int = 0,
     onOpenHeroMode: (() -> Unit)? = null,
@@ -490,6 +492,21 @@ fun SettingsDisplayThemeColorsPage(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
+
+                    SettingsDivider()
+
+                    SettingsRow(
+                        title = "Reduced Transparency (降低透明度)",
+                        trailing = {
+                            AppSwitch(
+                                checked = navBarReducedTransparency,
+                                onCheckedChange = onNavBarReducedTransparencyChange,
+                                modifier = Modifier.testTag("nav_bar_reduced_transparency_switch")
+                            )
+                        },
+                        onClick = { onNavBarReducedTransparencyChange(!navBarReducedTransparency) },
+                        modifier = Modifier.testTag("settings_nav_bar_reduced_transparency_row")
+                    )
                 }
             }
         }

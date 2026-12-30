@@ -111,17 +111,18 @@ private val LiquidMaxBarWidth = 620.dp
 private val LiquidIconSize = 22.dp
 private val LiquidCompactIconSize = 24.dp
 
-// Glasmio's recovered .8 damping / .3s response spring for capsule <-> circle morph.
-private const val MorphResponseSec = 0.30
+// Smooth, cushioned spring for capsule <-> circle morph (soft settle, no jarring rebound).
+private const val MorphResponseSec = 0.38
 private val LiquidMorphSpring = spring<Float>(
-    dampingRatio = 0.8f,
+    dampingRatio = 0.92f,
     stiffness = (4.0 * PI * PI / (MorphResponseSec * MorphResponseSec)).toFloat(),
+    visibilityThreshold = 0.0005f,
 )
 
-private val LiquidLensSpring = spring<Float>(dampingRatio = 0.78f, stiffness = 520f)
+private val LiquidLensSpring = spring<Float>(dampingRatio = 0.85f, stiffness = 480f, visibilityThreshold = 0.001f)
 private val LiquidPlatterSettleSpring = spring<Float>(dampingRatio = 1f, stiffness = 300f, visibilityThreshold = 0.5f)
-private val LiquidPressSpring = spring<Float>(dampingRatio = 0.625f, stiffness = 480f)
-private val LiquidReleaseSpring = spring<Float>(dampingRatio = 0.55f, stiffness = 320f)
+private val LiquidPressSpring = spring<Float>(dampingRatio = 0.72f, stiffness = 440f)
+private val LiquidReleaseSpring = spring<Float>(dampingRatio = 0.80f, stiffness = 300f)
 
 /**
  * Scroll-away driver mirroring Glasmio's `GlasmioNavigationScrollState`.
@@ -274,7 +275,7 @@ private fun liquidPressScale(expandedWidth: Float, expandedHeight: Float, compac
  * - App's native [appIcon] system (Outline / Broken / active Solid)
  * - Exact scroll-collapse morph to the left into a compact circle displaying the active tab
  * - Drag-to-scrub liquid lens + tap-to-expand when compact
- * - Configurable [diffusion] (`扩散`, 0f..1f, default 0.5f)
+ * - Configurable [diffusion] (`扩散`, 0f..1f, default 0.5f) and [reducedTransparency] (`降低透明度`)
  */
 @Composable
 fun LiquidDroidNavigationBar(
@@ -282,6 +283,7 @@ fun LiquidDroidNavigationBar(
     selectedId: String,
     scrollState: LiquidDroidScrollState,
     diffusion: Float = 0.5f,
+    reducedTransparency: Boolean = false,
     onItemSelected: (LiquidGlassNavItem) -> Unit,
     onItemReselected: (LiquidGlassNavItem) -> Unit,
     modifier: Modifier = Modifier,
@@ -392,7 +394,7 @@ fun LiquidDroidNavigationBar(
                     layout(w, h) { placeable.placeRelative(0, 0) }
                 }
                 .graphicsLayer {
-                    val rawP = compactProgressState.value
+                    val rawP = compactProgressState.value.coerceIn(0f, 1.02f)
                     val fraction = (platterOffset.value / fullWidthPx).fastCoerceIn(-1f, 1f)
                     val dragShift = insetPx * fraction.sign * EaseOut.transform(abs(fraction))
                     translationX = (compactVerticalInsetPx * rawP * if (isLtr) 1f else -1f) + dragShift
@@ -410,37 +412,45 @@ fun LiquidDroidNavigationBar(
                 )
                 .clip(CircleShape)
                 .then(
-                    if (hazeState != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        Modifier.hazeChild(
-                            state = hazeState,
-                            shape = CircleShape,
-                            style = HazeStyle(
-                                backgroundColor = if (isDark) Color(0xFF141416) else Color.White,
-                                tint = HazeTint(faceFill),
-                                blurRadius = blurDp,
-                                noiseFactor = 0.03f * clampedDiffusion,
-                            ),
-                        )
-                    } else {
-                        Modifier.background(
-                            if (isDark) Color(0xFF1A1A1E).copy(alpha = (0.68f + 0.24f * clampedDiffusion).coerceIn(0f, 0.94f))
-                            else Color.White.copy(alpha = (0.72f + 0.22f * clampedDiffusion).coerceIn(0f, 0.95f))
-                        )
+                    when {
+                        reducedTransparency -> {
+                            Modifier.background(
+                                (if (isDark) Color(0xFF1C1C1E) else Color(0xFFF7F7F9)).copy(alpha = 1f)
+                            )
+                        }
+                        hazeState != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                            Modifier.hazeChild(
+                                state = hazeState,
+                                shape = CircleShape,
+                                style = HazeStyle(
+                                    backgroundColor = if (isDark) Color(0xFF141416) else Color.White,
+                                    tint = HazeTint(faceFill),
+                                    blurRadius = blurDp,
+                                    noiseFactor = 0.03f * clampedDiffusion,
+                                ),
+                            )
+                        }
+                        else -> {
+                            Modifier.background(
+                                if (isDark) Color(0xFF1A1A1E).copy(alpha = (0.68f + 0.24f * clampedDiffusion).coerceIn(0f, 0.94f))
+                                else Color.White.copy(alpha = (0.72f + 0.22f * clampedDiffusion).coerceIn(0f, 0.95f))
+                            )
+                        }
                     }
                 )
-                .background(faceFill.copy(alpha = faceFill.alpha * 0.65f))
+                .then(
+                    if (reducedTransparency) Modifier
+                    else Modifier.background(faceFill.copy(alpha = faceFill.alpha * 0.65f))
+                )
                 .border(width = 0.75.dp, brush = rimBrush, shape = CircleShape)
                 .pointerInput(items.size, isLtr, fullWidthPx) {
                     val slotWidth = ((fullWidthPx - insetPx * 2f).coerceAtLeast(1f)) / items.size
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         isPressed = true
-                        var startX = down.position.x
+                        val startX = down.position.x
                         var dragged = false
-                        val startLogical = (if (isLtr) down.position.x else size.width - down.position.x) - insetPx
                         val wasCompact = compactClamped >= 0.74f
-
-                        var lastIndex = ((startLogical / slotWidth).toInt()).coerceIn(0, itemsState.value.lastIndex)
                         if (!wasCompact) {
                             isDragging = false
                         }
@@ -464,11 +474,6 @@ fun LiquidDroidNavigationBar(
                                     change.consume()
                                     val logicalX = (if (isLtr) change.position.x else fullWidthPx - change.position.x) - insetPx
                                     val slotFloat = ((logicalX / slotWidth) - 0.5f).coerceIn(0f, itemsState.value.lastIndex.toFloat())
-                                    val hovered = slotFloat.fastRoundToInt().coerceIn(0, itemsState.value.lastIndex)
-                                    if (hovered != lastIndex) {
-                                        lastIndex = hovered
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
                                     scope.launch {
                                         lensSlot.snapTo(slotFloat)
                                         platterOffset.snapTo(dx)
