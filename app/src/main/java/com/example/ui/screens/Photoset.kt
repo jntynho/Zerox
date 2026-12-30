@@ -1,0 +1,902 @@
+package com.example.ui.screens
+
+import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import com.example.ui.components.SafeOverlayBackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.example.data.local.entity.ActorEntity
+import com.example.data.util.ActorLookupIndex
+import com.example.data.util.ActorPhotoFraming
+import com.example.network.StashPerformer
+import com.example.network.Vipercrape
+import com.example.network.ViperPhotosetItem
+import com.example.ui.MainViewModel
+import com.example.ui.components.ActorDetailsDialog
+import com.example.ui.components.GroupedCard
+import com.example.ui.components.SettingsBottomSheetOptionRow
+import com.example.ui.components.SettingsCircleIconButton
+import com.example.ui.components.SettingsDivider
+import com.example.ui.components.SettingsExpandableVisibility
+import com.example.ui.components.SettingsModalBottomSheet
+import com.example.ui.components.SettingsTokens
+import com.example.ui.components.ZoomableImage
+import com.example.ui.components.applyActorZoomAndPan
+import com.example.ui.components.rememberSettingsColors
+import com.example.ui.theme.LocalAccentColor
+import com.example.ui.theme.appScaffoldContainerColor
+import com.example.ui.theme.appScreenBackground
+import com.example.ui.theme.LocalBetaTestPrivacy
+import com.example.ui.theme.LocalVaultPalette
+import com.example.ui.theme.icons.AppIconRole
+import com.example.ui.theme.icons.appIcon
+import com.example.ui.theme.privacyImageBlur
+import kotlinx.coroutines.launch
+
+private data class PhotosetAdjustActorTarget(
+    val performer: StashPerformer,
+    val photoUrl: String
+)
+
+/**
+ * Dedicated ViperGirls / JavTrailers Photoset / Gallery screen.
+ * - Displays all photos in a balanced 2-column vertical Masonry grid using lightweight thumbnail URLs.
+ * - Tapping any photo opens the full-screen HD PhotosetPreviewOverlay with Original HD quality,
+ *   pinch-to-zoom, horizontal paging, and a top-right 3-dots menu to set the photo as an actress's profile photo.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun PhotosetScreen(
+    viewModel: MainViewModel,
+    title: String,
+    items: List<ViperPhotosetItem>,
+    femalePerformers: List<StashPerformer> = emptyList(),
+    isJavStash: Boolean = false,
+    initialPreviewIndex: Int? = null,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVaultPalette.current
+    val isBetaTest = LocalBetaTestPrivacy.current
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+
+    val firstThumbKey = items.firstOrNull()?.thumbnailUrl.orEmpty()
+    var activePreviewIndex by rememberSaveable(title, firstThumbKey) { mutableStateOf(initialPreviewIndex) }
+    val staggeredGridState = com.example.ui.components.rememberRestorableLazyStaggeredGridState(
+        scrollKey = "photoset_grid_${title.hashCode()}_${firstThumbKey.hashCode()}",
+        viewModel = viewModel,
+        itemCount = items.size
+    )
+
+    com.example.ui.components.SafeScreenBackHandler {
+        if (activePreviewIndex != null) {
+            activePreviewIndex = null
+        } else {
+            onBack()
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .appScreenBackground(palette.bg)
+            .testTag("photoset_screen_root")
+    ) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = appScaffoldContainerColor(palette.bg),
+            topBar = {
+                val showHeaderCircles = com.example.ui.theme.LocalShowHeaderIconCircles.current
+                val settingsColors = rememberSettingsColors()
+                val headerPillColor = settingsColors.buttonContainer
+                val countBadgeBg by androidx.compose.animation.animateColorAsState(
+                    targetValue = if (showHeaderCircles) headerPillColor else Color.Transparent,
+                    animationSpec = com.example.ui.components.AppMotion.DefaultColorSpec,
+                    label = "photoset_count_badge_bg"
+                )
+                Surface(
+                    color = palette.surface,
+                    tonalElevation = 0.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            // Left: Back Button (uses exact standard app header button layer & obeys Header Icon Circles)
+                            SettingsCircleIconButton(
+                                icon = appIcon(AppIconRole.BACK),
+                                contentDescription = "Back",
+                                onClick = onBack,
+                                tint = settingsColors.textPrimary,
+                                colors = settingsColors,
+                                modifier = Modifier.testTag("photoset_back_button")
+                            )
+
+                            Spacer(modifier = Modifier.width(6.dp))
+
+                            // Center: Scene Title (keeps clean standard pill layer in both modes)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(SettingsTokens.TopBarButtonSize)
+                                    .clip(CircleShape)
+                                    .background(headerPillColor)
+                                    .padding(horizontal = 16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = title.ifBlank { "Photoset" },
+                                    color = settingsColors.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("photoset_title_text")
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(6.dp))
+
+                            // Right: Total Photos Count (transparent when Header Icon Circles is OFF, standard layer when ON)
+                            Row(
+                                modifier = Modifier
+                                    .height(SettingsTokens.TopBarButtonSize)
+                                    .clip(CircleShape)
+                                    .background(countBadgeBg)
+                                    .padding(horizontal = 12.dp)
+                                    .testTag("photoset_count_badge"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.GALLERY),
+                                    contentDescription = "Total Photos",
+                                    tint = settingsColors.textPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = items.size.toString(),
+                                    color = settingsColors.textPrimary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            if (items.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No photos available in this gallery.",
+                        color = palette.textSecondary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            } else {
+                LazyVerticalStaggeredGrid(
+                    columns = StaggeredGridCells.Fixed(2),
+                    state = staggeredGridState,
+                    contentPadding = PaddingValues(
+                        start = 12.dp,
+                        end = 12.dp,
+                        top = innerPadding.calculateTopPadding() + 12.dp,
+                        bottom = innerPadding.calculateBottomPadding() + 96.dp
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalItemSpacing = 10.dp,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .elasticOverscroll(staggeredGridState)
+                        .testTag("photoset_masonry_grid")
+                ) {
+                    itemsIndexed(
+                        items = items,
+                        key = { idx, item -> "${idx}_${item.originalUrl.ifBlank { item.thumbnailUrl }}" },
+                        contentType = { _, _ -> "photoset_photo_card" }
+                    ) { index, item ->
+                        val isJavPhotosetItem = isJavStash ||
+                            item.originalUrl.contains("pics.dmm.co.jp", ignoreCase = true) ||
+                            item.thumbnailUrl.contains("pics.dmm.co.jp", ignoreCase = true)
+                        PhotosetMasonryCard(
+                            item = item,
+                            index = index,
+                            isBetaTest = isBetaTest,
+                            preferOriginalDirect = settings.highQualityJavPhotoset && isJavPhotosetItem,
+                            onClick = {
+                                activePreviewIndex = index
+                            },
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = null,
+                                placementSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                ),
+                                fadeOutSpec = null
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        // Full-Screen HD Preview Overlay
+        var retainedPreviewIndex by rememberSaveable(title, firstThumbKey) { mutableStateOf(activePreviewIndex ?: 0) }
+        LaunchedEffect(activePreviewIndex) {
+            if (activePreviewIndex != null) {
+                retainedPreviewIndex = activePreviewIndex ?: 0
+            }
+        }
+        AnimatedVisibility(
+            visible = activePreviewIndex != null && items.isNotEmpty(),
+            enter = com.example.ui.components.AppMotion.DefaultFadeIn,
+            exit = com.example.ui.components.AppMotion.DefaultFadeOut,
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(50f)
+        ) {
+            val startIdx = (activePreviewIndex ?: retainedPreviewIndex).coerceIn(0, (items.size - 1).coerceAtLeast(0))
+            key(startIdx) {
+                PhotosetPreviewOverlay(
+                    viewModel = viewModel,
+                    items = items,
+                    femalePerformers = femalePerformers,
+                    isJavStash = isJavStash,
+                    initialIndex = startIdx,
+                    onClose = { activePreviewIndex = null }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhotosetMasonryCard(
+    item: ViperPhotosetItem,
+    index: Int,
+    isBetaTest: Boolean,
+    preferOriginalDirect: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val fallbackThumbUrl = remember(item.thumbnailUrl, item.originalUrl) {
+        Vipercrape.getThumbnailUrl(item.thumbnailUrl.ifBlank { item.originalUrl })
+    }
+    val displayUrl = remember(item.originalUrl, item.thumbnailUrl, preferOriginalDirect) {
+        if (preferOriginalDirect) {
+            Vipercrape.getOriginalUrl(item.originalUrl.ifBlank { item.thumbnailUrl })
+        } else {
+            fallbackThumbUrl
+        }
+    }
+    // Use a single balanced 3:4 portrait placeholder ratio to avoid chaotic alternating jumps while loading
+    val placeholderRatio = 0.75f
+
+    val cachedRatio = remember(displayUrl, fallbackThumbUrl) {
+        com.example.ui.components.PhotosetAspectRatioCache.get(displayUrl)
+            ?: com.example.ui.components.PhotosetAspectRatioCache.get(fallbackThumbUrl)
+    }
+    var isLoaded by remember(displayUrl) { mutableStateOf(false) }
+    var wasInstantMemoryHit by remember(displayUrl) { mutableStateOf(cachedRatio != null) }
+    var resolvedRatio by remember(displayUrl) { mutableStateOf(cachedRatio) }
+    var hasResolvedRatio by remember(displayUrl) { mutableStateOf(cachedRatio != null) }
+    var animateRatioChange by remember(displayUrl) { mutableStateOf(false) }
+
+    val targetRatio = resolvedRatio ?: placeholderRatio
+    val smoothAspectRatio by animateFloatAsState(
+        targetValue = targetRatio,
+        animationSpec = if (animateRatioChange) {
+            tween(durationMillis = 220, easing = FastOutSlowInEasing)
+        } else {
+            snap()
+        },
+        label = "photoset_adaptive_ratio_$index"
+    )
+
+    com.example.ui.components.PhotosetEditorialCard(
+        imageUrl = displayUrl,
+        index = index,
+        contentDescription = "Photo ${index + 1}",
+        isBetaTest = isBetaTest,
+        isLoaded = isLoaded,
+        instantReveal = wasInstantMemoryHit,
+        highQuality = preferOriginalDirect,
+        fallbackImageUrl = if (preferOriginalDirect) {
+            fallbackThumbUrl
+        } else {
+            item.originalUrl.takeIf { it.isNotBlank() && !it.equals(displayUrl, ignoreCase = true) }
+        },
+        onImageSuccess = { state ->
+            if (state.result.dataSource == coil.decode.DataSource.MEMORY_CACHE) {
+                wasInstantMemoryHit = true
+            }
+            isLoaded = true
+        },
+        onResolvedImageSuccess = { state, resolvedUrl ->
+            if (state.result.dataSource == coil.decode.DataSource.MEMORY_CACHE) {
+                wasInstantMemoryHit = true
+            }
+            val drawable = state.result.drawable
+            val w = drawable.intrinsicWidth
+            val h = drawable.intrinsicHeight
+            if (w > 0 && h > 0) {
+                val decodedRatio = (w.toFloat() / h.toFloat()).coerceIn(0.55f, 1.90f)
+                com.example.ui.components.PhotosetAspectRatioCache.put(resolvedUrl, decodedRatio)
+                com.example.ui.components.PhotosetAspectRatioCache.put(displayUrl, decodedRatio)
+                if (!hasResolvedRatio) {
+                    val previousRatio = resolvedRatio ?: placeholderRatio
+                    val significantDelta = kotlin.math.abs(decodedRatio - previousRatio) > 0.04f
+                    animateRatioChange = cachedRatio == null && !wasInstantMemoryHit && significantDelta
+                    resolvedRatio = decodedRatio
+                    hasResolvedRatio = true
+                }
+            }
+        },
+        onImageError = {
+            isLoaded = true
+        },
+        onClick = onClick,
+        imageModifier = Modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(smoothAspectRatio)
+            .testTag("photoset_grid_item_$index")
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+@Composable
+internal fun AnimatedVisibilityScope.PhotosetPreviewOverlay(
+    viewModel: MainViewModel,
+    items: List<ViperPhotosetItem>,
+    femalePerformers: List<StashPerformer>,
+    isJavStash: Boolean,
+    initialIndex: Int,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val palette = LocalVaultPalette.current
+    val accent = LocalAccentColor.current
+    val isBetaTest = LocalBetaTestPrivacy.current
+    val coroutineScope = rememberCoroutineScope()
+
+    val pagerState = rememberPagerState(
+        initialPage = initialIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)),
+        pageCount = { items.size }
+    )
+    var isCurrentPageZoomed by remember { mutableStateOf(false) }
+    var showControls by remember { mutableStateOf(true) }
+    var showOptionsSheet by remember { mutableStateOf(false) }
+    var isActressListExpanded by remember { mutableStateOf(false) }
+    var adjustTarget by remember { mutableStateOf<PhotosetAdjustActorTarget?>(null) }
+    var pendingUserMediaEdit by remember {
+        mutableStateOf<com.example.ui.components.PendingUserProfileMediaEdit?>(null)
+    }
+    val pageErrorMap = remember { mutableStateMapOf<Int, Boolean>() }
+
+    fun resolveCurrentPhotoHdUrl(): String {
+        val currentPage = pagerState.currentPage
+        if (pageErrorMap[currentPage] == true) return ""
+        val currentItem = items.getOrNull(currentPage) ?: return ""
+        val resolved = Vipercrape.getOriginalUrl(currentItem.originalUrl.ifBlank { currentItem.thumbnailUrl })
+        if (com.example.network.PhotosetErrorImageDetector.isKnownErrorUrl(resolved) ||
+            com.example.network.PhotosetErrorImageDetector.getCachedVerdict(resolved) ==
+            com.example.network.PhotosetErrorImageDetector.Verdict.ERROR
+        ) {
+            return ""
+        }
+        return resolved
+    }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }.collect {
+            isCurrentPageZoomed = false
+        }
+    }
+
+    SafeOverlayBackHandler {
+        when {
+            adjustTarget != null -> adjustTarget = null
+            showOptionsSheet -> {
+                showOptionsSheet = false
+                isActressListExpanded = false
+            }
+            else -> onClose()
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .testTag("photoset_preview_overlay")
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            userScrollEnabled = !isCurrentPageZoomed,
+            beyondViewportPageCount = 1,
+            modifier = Modifier.fillMaxSize()
+        ) { page ->
+            val photoItem = items[page]
+            val originalHdUrl = remember(photoItem.originalUrl, photoItem.thumbnailUrl) {
+                Vipercrape.getOriginalUrl(photoItem.originalUrl.ifBlank { photoItem.thumbnailUrl })
+            }
+            val fallbackThumbUrl = remember(photoItem.thumbnailUrl) {
+                Vipercrape.getThumbnailUrl(photoItem.thumbnailUrl)
+            }
+
+            ZoomableImage(
+                model = originalHdUrl,
+                thumbnailModel = fallbackThumbUrl,
+                contentDescription = "Full HD Photo ${page + 1}",
+                resetKey = page == pagerState.currentPage,
+                detectHostErrorImages = true,
+                showErrorPlaceholder = true,
+                onEffectiveErrorChanged = { hasErr ->
+                    pageErrorMap[page] = hasErr
+                },
+                onZoomChanged = { zoomed ->
+                    if (page == pagerState.currentPage) {
+                        isCurrentPageZoomed = zoomed
+                    }
+                },
+                onTap = {
+                    showControls = !showControls
+                },
+                onNavigatePrevious = {
+                    if (pagerState.currentPage > 0) {
+                        coroutineScope.launch {
+                            pagerState.animateScrollToPage(
+                                page = pagerState.currentPage - 1,
+                                animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
+                            )
+                        }
+                    }
+                },
+                onNavigateNext = {
+                    if (pagerState.currentPage < items.size - 1) {
+                        coroutineScope.launch {
+                            pagerState.animateScrollToPage(
+                                page = pagerState.currentPage + 1,
+                                animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec
+                            )
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        // Top Bar (Close button + Current Index / Total Pill + Top-Right 3-Dots Button)
+        AnimatedVisibility(
+            visible = showControls,
+            enter = com.example.ui.components.AppMotion.DefaultFadeIn,
+            exit = com.example.ui.components.AppMotion.DefaultFadeOut,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+        ) {
+            val showHeaderCircles = com.example.ui.theme.LocalShowHeaderIconCircles.current
+            val previewSettingsColors = rememberSettingsColors()
+            val previewIconTint = if (showHeaderCircles) previewSettingsColors.textPrimary else Color.White
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                com.example.ui.components.HeaderActionIconButton(
+                    onClick = onClose,
+                    colors = previewSettingsColors,
+                    modifier = Modifier.testTag("photoset_preview_close_button")
+                ) { iconSize, _ ->
+                    Icon(
+                        imageVector = appIcon(AppIconRole.CANCEL_CLOSE),
+                        contentDescription = "Close Preview",
+                        tint = previewIconTint,
+                        modifier = Modifier.size(iconSize)
+                    )
+                }
+
+                PhotosetPreviewCounterPill(
+                    pagerState = pagerState,
+                    totalCount = items.size,
+                    showHeaderCircles = showHeaderCircles,
+                    colors = previewSettingsColors
+                )
+
+                com.example.ui.components.HeaderActionIconButton(
+                    onClick = {
+                        isActressListExpanded = false
+                        showOptionsSheet = true
+                    },
+                    colors = previewSettingsColors,
+                    modifier = Modifier.testTag("photoset_preview_more_button")
+                ) { iconSize, _ ->
+                    Icon(
+                        imageVector = appIcon(AppIconRole.MORE_VERT),
+                        contentDescription = "Photo Options",
+                        tint = previewIconTint,
+                        modifier = Modifier.size(iconSize)
+                    )
+                }
+            }
+        }
+
+        if (showOptionsSheet) {
+            val allActors by viewModel.allActors.collectAsStateWithLifecycle()
+            val actorLookupIndex = remember(allActors) { ActorLookupIndex(allActors) }
+            val actorMediaVersion by com.example.util.ProfileImageOptimizer.actorMediaVersion.collectAsStateWithLifecycle()
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            val settingsColors = rememberSettingsColors()
+            val chevronRotation by animateFloatAsState(
+                targetValue = if (isActressListExpanded) 180f else 0f,
+                animationSpec = com.example.ui.components.AppMotion.DefaultFloatSpec,
+                label = "photoset_actress_expand_chevron"
+            )
+
+            SettingsModalBottomSheet(
+                title = "Photo Options",
+                onDismissRequest = {
+                    showOptionsSheet = false
+                    isActressListExpanded = false
+                },
+                sheetState = sheetState,
+                colors = settingsColors,
+                modifier = Modifier.testTag("photoset_options_bottom_sheet")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    GroupedCard(colors = settingsColors) {
+                        SettingsBottomSheetOptionRow(
+                            title = "Set as Actor Profile Photo",
+                            iconRole = AppIconRole.ACTOR,
+                            selected = false,
+                            showChevron = femalePerformers.size <= 1,
+                            colors = settingsColors,
+                            trailing = if (femalePerformers.size > 1) {
+                                {
+                                    Icon(
+                                        imageVector = appIcon(AppIconRole.CHEVRON_DOWN),
+                                        contentDescription = if (isActressListExpanded) "Collapse Actresses" else "Choose Actress",
+                                        tint = settingsColors.textSecondary,
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .graphicsLayer { rotationZ = chevronRotation }
+                                    )
+                                }
+                            } else null,
+                            modifier = Modifier.testTag("photoset_set_actor_photo_option"),
+                            onClick = {
+                                val currentPhotoHdUrl = resolveCurrentPhotoHdUrl()
+                                when {
+                                    currentPhotoHdUrl.isBlank() -> {
+                                        showOptionsSheet = false
+                                        Toast.makeText(context, "Photo unavailable", Toast.LENGTH_SHORT).show()
+                                    }
+                                    femalePerformers.isEmpty() -> {
+                                        showOptionsSheet = false
+                                        Toast.makeText(context, "No female actress found in this scene", Toast.LENGTH_SHORT).show()
+                                    }
+                                    femalePerformers.size == 1 -> {
+                                        val singleActress = femalePerformers.first()
+                                        showOptionsSheet = false
+                                        isActressListExpanded = false
+                                        adjustTarget = PhotosetAdjustActorTarget(
+                                            performer = singleActress,
+                                            photoUrl = currentPhotoHdUrl
+                                        )
+                                    }
+                                    else -> {
+                                        isActressListExpanded = !isActressListExpanded
+                                    }
+                                }
+                            }
+                        )
+
+                        SettingsExpandableVisibility(
+                            visible = isActressListExpanded && femalePerformers.size > 1
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("photoset_actress_suggestions_list")
+                            ) {
+                                femalePerformers.forEach { performer ->
+                                    SettingsDivider(colors = settingsColors)
+                                    val savedActor = remember(performer.id, performer.name, actorLookupIndex) {
+                                        actorLookupIndex.find(
+                                            id = performer.id,
+                                            name = performer.name
+                                        )
+                                    }
+                                    val framing = remember(savedActor, performer.imageUrl) {
+                                        ActorPhotoFraming.resolveFraming(
+                                            savedActor = savedActor,
+                                            fallbackImageUrl = performer.imageUrl.orEmpty()
+                                        )
+                                    }
+                                    val displayName = savedActor?.name?.takeIf { it.isNotBlank() } ?: performer.name
+
+                                    SettingsBottomSheetOptionRow(
+                                        title = displayName,
+                                        showChevron = true,
+                                        colors = settingsColors,
+                                        leadingContent = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(CircleShape)
+                                                    .background(settingsColors.buttonContainer),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (framing.imageUrl.isNotBlank()) {
+                                                    val actorDisplay = remember(
+                                                        context,
+                                                        framing.imageUrl,
+                                                        framing.posX,
+                                                        framing.posY,
+                                                        framing.zoom,
+                                                        actorMediaVersion
+                                                    ) {
+                                                        com.example.util.ProfileImageOptimizer.resolveActorDisplay(
+                                                            context = context,
+                                                            rawUrl = framing.imageUrl,
+                                                            posX = framing.posX,
+                                                            posY = framing.posY,
+                                                            zoom = framing.zoom,
+                                                            sizePx = 128,
+                                                            crossfadeMs = 180
+                                                        )
+                                                    }
+                                                    AsyncImage(
+                                                        model = actorDisplay.request,
+                                                        contentDescription = displayName,
+                                                        contentScale = ContentScale.Crop,
+                                                        alignment = BiasAlignment(actorDisplay.biasX, actorDisplay.biasY),
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .privacyImageBlur(isBetaTest)
+                                                            .applyActorZoomAndPan(
+                                                                actorDisplay.zoom,
+                                                                actorDisplay.biasX,
+                                                                actorDisplay.biasY
+                                                            )
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = appIcon(AppIconRole.ACTOR),
+                                                        contentDescription = displayName,
+                                                        tint = settingsColors.textSecondary.copy(alpha = 0.65f),
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("photoset_actress_suggestion_${performer.id}"),
+                                        onClick = {
+                                            val currentPhotoHdUrl = resolveCurrentPhotoHdUrl()
+                                            showOptionsSheet = false
+                                            isActressListExpanded = false
+                                            adjustTarget = PhotosetAdjustActorTarget(
+                                                performer = performer,
+                                                photoUrl = currentPhotoHdUrl
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        com.example.ui.components.PreviewUserProfileOptionRows(
+                            viewModel = viewModel,
+                            imageUrl = resolveCurrentPhotoHdUrl(),
+                            colors = settingsColors,
+                            onDismissSheet = {
+                                showOptionsSheet = false
+                                isActressListExpanded = false
+                            },
+                            onLaunchEditor = { edit -> pendingUserMediaEdit = edit },
+                            showLeadingDivider = true,
+                            testTagPrefix = "photoset"
+                        )
+                    }
+                }
+            }
+        }
+
+        adjustTarget?.let { target ->
+            val allActors by viewModel.allActors.collectAsStateWithLifecycle()
+            val settings by viewModel.settings.collectAsStateWithLifecycle()
+            val effectiveIsJav = isJavStash || target.performer.isJavStash
+            val matchedSaved = remember(target.performer.id, target.performer.name, effectiveIsJav, allActors) {
+                if (com.example.network.SexMexScraper.isSexMexActorId(target.performer.id)) {
+                    ActorPhotoFraming.findMatchingSexMexActor(
+                        actors = allActors,
+                        rawPerformerId = target.performer.id,
+                        name = target.performer.name
+                    )
+                } else {
+                    ActorPhotoFraming.findMatchingNonSexMexActor(
+                        actors = allActors,
+                        id = target.performer.id,
+                        name = target.performer.name,
+                        isJavStash = effectiveIsJav
+                    )
+                }
+            }
+            val actorForDialog = remember(matchedSaved, target, isJavStash) {
+                matchedSaved ?: ActorEntity(
+                    id = "photoset_preview_${target.performer.id}",
+                    stashDbId = target.performer.id.takeIf { id ->
+                        id.isNotBlank() &&
+                            !id.startsWith("http", ignoreCase = true) &&
+                            !id.startsWith("sexmex:", ignoreCase = true) &&
+                            !id.startsWith("ph_", ignoreCase = true) &&
+                            !id.startsWith("xh_", ignoreCase = true)
+                    },
+                    name = target.performer.name.trim(),
+                    imageUrl = target.photoUrl,
+                    originalImageUrl = target.photoUrl,
+                    isJavStash = isJavStash || target.performer.isJavStash
+                )
+            }
+            val apiKey = if (actorForDialog.isJavStash) {
+                settings.javstashApiKey.ifBlank { com.example.data.TestDefaults.JAVSTASH_KEY }
+            } else {
+                settings.stashDbApiKey.ifBlank { com.example.data.TestDefaults.STASHDB_KEY }
+            }
+
+            ActorDetailsDialog(
+                actor = actorForDialog,
+                stashDbApiKey = apiKey,
+                showDeleteOption = false,
+                initialAdjustMode = true,
+                initialSelectedImageUrl = target.photoUrl,
+                adjustOnlyMode = true,
+                onDismiss = { adjustTarget = null },
+                onSave = { updatedActor ->
+                    viewModel.saveActorProfilePhotoFromPhotoset(
+                        performer = target.performer,
+                        isJavStash = isJavStash,
+                        updatedActor = updatedActor
+                    ) { feedback ->
+                        Toast.makeText(context, feedback, Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onDeleteCascade = {}
+            )
+        }
+
+        pendingUserMediaEdit?.let { edit ->
+            com.example.ui.components.UserProfileMediaAdjustSheet(
+                viewModel = viewModel,
+                edit = edit,
+                onDismiss = { pendingUserMediaEdit = null }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PhotosetPreviewCounterPill(
+    pagerState: PagerState,
+    totalCount: Int,
+    showHeaderCircles: Boolean,
+    colors: com.example.ui.components.SettingsColors,
+    modifier: Modifier = Modifier
+) {
+    val bgColor by androidx.compose.animation.animateColorAsState(
+        targetValue = if (showHeaderCircles) colors.buttonContainer else Color.Transparent,
+        animationSpec = com.example.ui.components.AppMotion.DefaultColorSpec,
+        label = "photoset_preview_counter_bg"
+    )
+    val textColor = if (showHeaderCircles) colors.textPrimary else Color.White
+
+    Box(
+        modifier = modifier
+            .height(SettingsTokens.TopBarButtonSize)
+            .clip(CircleShape)
+            .background(bgColor)
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = 0.84f,
+                    stiffness = 340f
+                )
+            )
+            .padding(horizontal = 16.dp)
+            .testTag("photoset_preview_counter"),
+        contentAlignment = Alignment.Center
+    ) {
+        AnimatedContent(
+            targetState = "${pagerState.currentPage + 1} / $totalCount",
+            transitionSpec = {
+                (fadeIn(animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)) togetherWith
+                    fadeOut(animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing)))
+                    .using(
+                        SizeTransform(clip = false) { _, _ ->
+                            spring(
+                                dampingRatio = 0.84f,
+                                stiffness = 340f
+                            )
+                        }
+                    )
+            },
+            label = "photoset_preview_counter_text"
+        ) { counterText ->
+            Text(
+                text = counterText,
+                color = textColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
