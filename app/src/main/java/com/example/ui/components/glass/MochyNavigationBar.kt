@@ -266,7 +266,6 @@ private fun Modifier.mochyNavPillGesture(
             var verticalCancelled = false
             var x = startX
             var y = startY
-            var hoveredTab = tabAt(x).roundToInt()
 
             try {
                 while (true) {
@@ -280,7 +279,6 @@ private fun Modifier.mochyNavPillGesture(
                     if (!dragging && !verticalCancelled) {
                         if (absDx > touchSlopPx && absDx >= absDy) {
                             dragging = true
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         } else if (absDy > touchSlopPx * 1.4f && absDy > absDx * 1.3f) {
                             verticalCancelled = true
                         }
@@ -288,11 +286,6 @@ private fun Modifier.mochyNavPillGesture(
                     if (dragging) {
                         change.consume()
                         val pos = tabAt(x)
-                        val over = pos.roundToInt()
-                        if (over != hoveredTab) {
-                            hoveredTab = over
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        }
                         activeMoveJob?.cancel()
                         activeMoveJob = launch { pill.moveTo(pos) }
                     }

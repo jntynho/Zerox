@@ -111,18 +111,18 @@ private val LiquidMaxBarWidth = 620.dp
 private val LiquidIconSize = 22.dp
 private val LiquidCompactIconSize = 24.dp
 
-// Smooth, cushioned spring for capsule <-> circle morph (soft settle, no jarring rebound).
-private const val MorphResponseSec = 0.38
+// Smooth, critically damped spring for capsule <-> circle morph (soft, velvety settle with no harsh rebound).
+private const val MorphResponseSec = 0.46
 private val LiquidMorphSpring = spring<Float>(
-    dampingRatio = 0.92f,
+    dampingRatio = 1f,
     stiffness = (4.0 * PI * PI / (MorphResponseSec * MorphResponseSec)).toFloat(),
     visibilityThreshold = 0.0005f,
 )
 
-private val LiquidLensSpring = spring<Float>(dampingRatio = 0.85f, stiffness = 480f, visibilityThreshold = 0.001f)
-private val LiquidPlatterSettleSpring = spring<Float>(dampingRatio = 1f, stiffness = 300f, visibilityThreshold = 0.5f)
-private val LiquidPressSpring = spring<Float>(dampingRatio = 0.72f, stiffness = 440f)
-private val LiquidReleaseSpring = spring<Float>(dampingRatio = 0.80f, stiffness = 300f)
+private val LiquidLensSpring = spring<Float>(dampingRatio = 0.90f, stiffness = 420f, visibilityThreshold = 0.001f)
+private val LiquidPlatterSettleSpring = spring<Float>(dampingRatio = 1f, stiffness = 280f, visibilityThreshold = 0.5f)
+private val LiquidPressSpring = spring<Float>(dampingRatio = 0.84f, stiffness = 360f)
+private val LiquidReleaseSpring = spring<Float>(dampingRatio = 0.92f, stiffness = 260f)
 
 /**
  * Scroll-away driver mirroring Glasmio's `GlasmioNavigationScrollState`.
@@ -185,7 +185,7 @@ class LiquidDroidScrollState {
                 // Scrolling up: reveal full capsule once a deliberate upward drag occurs.
                 if (isCompact) {
                     accumulatedUpPx += dy
-                    if (accumulatedUpPx >= activeDistancePx * 0.4f) {
+                    if (accumulatedUpPx >= activeDistancePx * 0.55f) {
                         expand()
                     }
                 } else {
@@ -308,8 +308,8 @@ fun LiquidDroidNavigationBar(
         label = "liquid_nav_compact",
     )
     val compactClamped by remember { derivedStateOf { compactProgressState.value.coerceIn(0f, 1f) } }
-    val tabContentAlpha by remember { derivedStateOf { (1f - compactClamped * 1.45f).coerceIn(0f, 1f) } }
-    val compactIconAlpha by remember { derivedStateOf { ((compactClamped - 0.35f) / 0.55f).coerceIn(0f, 1f) } }
+    val tabContentAlpha by remember { derivedStateOf { (1f - compactClamped * 2.1f).coerceIn(0f, 1f) } }
+    val compactIconAlpha by remember { derivedStateOf { ((compactClamped - 0.42f) / 0.45f).coerceIn(0f, 1f) } }
 
     var isPressed by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
@@ -385,6 +385,7 @@ fun LiquidDroidNavigationBar(
             }
 
             // Capsule <-> Circle morph anchored on the left (LTR) / right (RTL).
+            // Layout alone drives width/height so CircleShape corners stay exact with zero scale wobble.
             val capsuleModifier = Modifier
                 .layout { measurable, _ ->
                     val p = compactClamped
@@ -394,15 +395,13 @@ fun LiquidDroidNavigationBar(
                     layout(w, h) { placeable.placeRelative(0, 0) }
                 }
                 .graphicsLayer {
-                    val rawP = compactProgressState.value.coerceIn(0f, 1.02f)
+                    val p = compactClamped
                     val fraction = (platterOffset.value / fullWidthPx).fastCoerceIn(-1f, 1f)
                     val dragShift = insetPx * fraction.sign * EaseOut.transform(abs(fraction))
-                    translationX = (compactVerticalInsetPx * rawP * if (isLtr) 1f else -1f) + dragShift
-                    val targetW = lerp(fullWidthPx, compactPx, rawP).coerceAtLeast(1f)
-                    val targetH = lerp(surfaceHeightPx, compactPx, rawP).coerceAtLeast(1f)
-                    scaleX = (targetW / size.width.coerceAtLeast(1f)) * surfacePressScale
-                    scaleY = (targetH / size.height.coerceAtLeast(1f)) * surfacePressScale
-                    transformOrigin = TransformOrigin(if (isLtr) 0f else 1f, 0.5f)
+                    translationX = (compactVerticalInsetPx * p * if (isLtr) 1f else -1f) + dragShift
+                    scaleX = surfacePressScale
+                    scaleY = surfacePressScale
+                    transformOrigin = TransformOrigin(0.5f, 0.5f)
                 }
                 .shadow(
                     elevation = if (isDark) 14.dp else 10.dp,
@@ -456,6 +455,7 @@ fun LiquidDroidNavigationBar(
                         }
 
                         var releasedPosition = down.position
+                        var dragSnapJob: kotlinx.coroutines.Job? = null
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -474,13 +474,15 @@ fun LiquidDroidNavigationBar(
                                     change.consume()
                                     val logicalX = (if (isLtr) change.position.x else fullWidthPx - change.position.x) - insetPx
                                     val slotFloat = ((logicalX / slotWidth) - 0.5f).coerceIn(0f, itemsState.value.lastIndex.toFloat())
-                                    scope.launch {
+                                    dragSnapJob?.cancel()
+                                    dragSnapJob = scope.launch {
                                         lensSlot.snapTo(slotFloat)
                                         platterOffset.snapTo(dx)
                                     }
                                 }
                             }
                         }
+                        dragSnapJob?.cancel()
 
                         isPressed = false
                         isDragging = false
@@ -514,11 +516,29 @@ fun LiquidDroidNavigationBar(
                 }
                 val lensBorderColor = Color.White.copy(alpha = if (isDark) 0.22f else 0.55f)
 
+                val fixedRowWidthPx = fullWidthPx.roundToInt().coerceAtLeast(1)
+                val fixedRowHeightPx = surfaceHeightPx.roundToInt().coerceAtLeast(1)
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .layout { measurable, constraints ->
+                            // Keep the 5-tab row at its full expanded size during morphs to avoid
+                            // per-frame relayout, text ellipsis churn, or icon squishing.
+                            val placeable = measurable.measure(
+                                Constraints.fixed(fixedRowWidthPx, fixedRowHeightPx)
+                            )
+                            val yOffset = ((constraints.maxHeight - placeable.height) / 2f).roundToInt()
+                            layout(constraints.maxWidth, constraints.maxHeight) {
+                                placeable.placeRelative(0, yOffset)
+                            }
+                        }
                         .padding(LiquidContentInset)
-                        .graphicsLayer { alpha = tabContentAlpha }
+                        .graphicsLayer {
+                            alpha = tabContentAlpha
+                            val scale = lerp(1f, 0.92f, compactClamped)
+                            scaleX = scale
+                            scaleY = scale
+                            transformOrigin = TransformOrigin(if (isLtr) 0f else 1f, 0.5f)
+                        }
                         .drawBehind {
                             if (size.width <= 1f || items.isEmpty()) return@drawBehind
                             val slotW = size.width / items.size
@@ -592,30 +612,39 @@ fun LiquidDroidNavigationBar(
                     }
                 }
 
-                // Compact circular active-tab icon shown when collapsed to the left.
-                if (compactIconAlpha > 0.01f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = compactIconAlpha }
-                            .semantics {
-                                role = Role.Button
-                                contentDescription = selectedItem.title
-                                onClick {
-                                    scrollState.expand()
-                                    true
+                // Compact circular active-tab icon kept mounted to avoid mid-morph composition churn.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = compactIconAlpha
+                            val iconScale = lerp(0.84f, 1f, compactIconAlpha)
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        }
+                        .then(
+                            if (compactIconAlpha > 0.5f) {
+                                Modifier.semantics {
+                                    role = Role.Button
+                                    contentDescription = selectedItem.title
+                                    onClick {
+                                        scrollState.expand()
+                                        true
+                                    }
                                 }
+                            } else {
+                                Modifier
                             }
-                            .testTag("liquid_nav_compact_button"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        LiquidNavTabIcon(
-                            item = selectedItem,
-                            isSelected = true,
-                            tint = accent,
-                            size = LiquidCompactIconSize,
                         )
-                    }
+                        .testTag("liquid_nav_compact_button"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    LiquidNavTabIcon(
+                        item = selectedItem,
+                        isSelected = true,
+                        tint = accent,
+                        size = LiquidCompactIconSize,
+                    )
                 }
             }
         }
