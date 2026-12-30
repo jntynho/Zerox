@@ -27,6 +27,7 @@ import com.example.ui.SettingsSection
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.AppIconStyle
+import com.example.ui.theme.icons.appIcon
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -68,6 +69,10 @@ fun SettingsDisplayThemeColorsPage(
     onShowCatalogNewBadgeChange: (Boolean) -> Unit = {},
     animationDurationMs: Int = AppMotion.DefaultNormalDurationMs,
     onAnimationDurationMsChange: (Int) -> Unit = {},
+    navBarStyle: String = com.example.data.local.entity.NavBarStyle.MOCHY_FROSTED.id,
+    onNavBarStyleChange: (String) -> Unit = {},
+    navBarDiffusion: Float = 0.5f,
+    onNavBarDiffusionChange: (Float) -> Unit = {},
     heroModeEnabled: Boolean = false,
     heroCatalogCount: Int = 0,
     onOpenHeroMode: (() -> Unit)? = null,
@@ -78,6 +83,10 @@ fun SettingsDisplayThemeColorsPage(
     val settingsColors = rememberSettingsColors()
     val accent = LocalAccentColor.current
     var showIconStyleDialog by remember { mutableStateOf(false) }
+    var showNavBarStyleDialog by remember { mutableStateOf(false) }
+    val activeNavBarStyleEnum = com.example.data.local.entity.NavBarStyle.fromId(navBarStyle)
+    val clampedDiffusion = navBarDiffusion.coerceIn(0f, 1f)
+    var draftDiffusion by remember(clampedDiffusion) { mutableStateOf(clampedDiffusion) }
     val parsedIconStyleEnum = AppIconStyle.fromName(iconStyle)
     val activeIconStyleEnum = if (parsedIconStyleEnum == AppIconStyle.SOLID) {
         AppIconStyle.OUTLINE
@@ -385,6 +394,154 @@ fun SettingsDisplayThemeColorsPage(
                         )
                     }
                 }
+            }
+        }
+        Spacer(modifier = Modifier.height(SettingsTokens.GroupSpacing))
+
+        // Navigation Bar style (Mochy Frosted / Liquid Glass) & Diffusion (扩散)
+        Column {
+            SettingsSectionHeader(text = "Navigation Bar")
+            GroupedCard {
+                SettingsRow(
+                    title = "Navigation Bar Style",
+                    trailing = {
+                        SettingsValueChevron(
+                            value = activeNavBarStyleEnum.label,
+                            colors = settingsColors
+                        )
+                    },
+                    onClick = { showNavBarStyleDialog = true },
+                    modifier = Modifier.testTag("settings_nav_bar_style_row")
+                )
+
+                if (activeNavBarStyleEnum == com.example.data.local.entity.NavBarStyle.LIQUID_DROID) {
+                    SettingsDivider()
+                    val diffusionPercent = (draftDiffusion * 100f).roundToInt().coerceIn(0, 100)
+                    val isDefaultDiffusion = diffusionPercent == 50
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Diffusion (扩散)",
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = settingsColors.textPrimary
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (!isDefaultDiffusion) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(settingsColors.buttonContainer)
+                                            .clickable {
+                                                draftDiffusion = 0.5f
+                                                onNavBarDiffusionChange(0.5f)
+                                            }
+                                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                                            .testTag("nav_bar_diffusion_reset_button"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "Reset",
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 11.5.sp
+                                            ),
+                                            color = settingsColors.textPrimary
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "$diffusionPercent%",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp
+                                    ),
+                                    color = accent,
+                                    modifier = Modifier.testTag("nav_bar_diffusion_value")
+                                )
+                            }
+                        }
+
+                        SmoothFluidSlider(
+                            value = draftDiffusion,
+                            onValueChange = { raw -> draftDiffusion = raw.coerceIn(0f, 1f) },
+                            onValueChangeFinished = { onNavBarDiffusionChange(draftDiffusion) },
+                            valueRange = 0f..1f,
+                            activeColor = accent,
+                            inactiveTrackColor = settingsColors.divider.copy(alpha = 0.25f),
+                            trackHeight = 6.dp,
+                            thumbDiameter = 16.dp,
+                            expandedThumbDiameter = 20.dp,
+                            testTag = "nav_bar_diffusion_slider",
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showNavBarStyleDialog) {
+        SettingsModalBottomSheet(
+            title = "Navigation Bar Style",
+            onDismissRequest = { showNavBarStyleDialog = false },
+            colors = settingsColors,
+            modifier = Modifier.testTag("nav_bar_style_picker_dialog")
+        ) {
+            val animatedDismiss = LocalBottomSheetDismiss.current ?: { showNavBarStyleDialog = false }
+            val styleOptions = listOf(
+                com.example.data.local.entity.NavBarStyle.MOCHY_FROSTED,
+                com.example.data.local.entity.NavBarStyle.LIQUID_DROID,
+            )
+            GroupedCard {
+                styleOptions.forEachIndexed { idx, styleOption ->
+                    val isSelected = activeNavBarStyleEnum == styleOption
+                    SettingsRow(
+                        title = styleOption.label,
+                        trailing = {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.CHECK),
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        },
+                        onClick = {
+                            onNavBarStyleChange(styleOption.id)
+                            animatedDismiss()
+                        },
+                        modifier = Modifier.testTag("nav_bar_style_option_${styleOption.id}")
+                    )
+                    if (idx < styleOptions.lastIndex) SettingsDivider()
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            Button(
+                onClick = animatedDismiss,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = settingsColors.buttonContainer,
+                    contentColor = settingsColors.textPrimary
+                ),
+                modifier = Modifier.fillMaxWidth().height(46.dp)
+            ) {
+                Text(text = "Done", fontWeight = FontWeight.SemiBold)
             }
         }
     }

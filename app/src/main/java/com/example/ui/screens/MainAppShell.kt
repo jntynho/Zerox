@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -401,6 +402,15 @@ fun MainAppShell(viewModel: MainViewModel) {
     val keepHazeCapture = navBarVisibleState.currentState || navBarVisibleState.targetState
     val hazeState = remember { HazeState() }
 
+    val activeNavBarStyle = remember(currentSettings.navBarStyle) {
+        com.example.data.local.entity.NavBarStyle.fromId(currentSettings.navBarStyle)
+    }
+    val isLiquidDroidNav = activeNavBarStyle == com.example.data.local.entity.NavBarStyle.LIQUID_DROID
+    val liquidDroidScrollState = com.example.ui.components.glass.rememberLiquidDroidScrollState()
+    LaunchedEffect(currentScreen.canonicalKey, isLiquidDroidNav) {
+        liquidDroidScrollState.expand()
+    }
+
     com.example.ui.components.ProvideSharedShimmer {
     CompositionLocalProvider(
         LocalLandscapeLogoState provides landscapeLogoState,
@@ -425,7 +435,15 @@ fun MainAppShell(viewModel: MainViewModel) {
                     contentWindowInsets = WindowInsets(0, 0, 0, 0)
                 ) { _ ->
                     Box(
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (isLiquidDroidNav && shouldShowBottomBar) {
+                                    Modifier.nestedScroll(liquidDroidScrollState.nestedScrollConnection)
+                                } else {
+                                    Modifier
+                                }
+                            )
                     ) {
                         val saveableStateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
 
@@ -1074,11 +1092,21 @@ fun MainAppShell(viewModel: MainViewModel) {
                                     handleTabReselectedById(item.id)
                                 }
 
-                                com.example.ui.components.glass.MochyNavigationBar(
-                                    selectedId = selectedTabId,
-                                    onItemSelected = handleTabSelected,
-                                    onItemReselected = handleTabReselected
-                                )
+                                if (isLiquidDroidNav) {
+                                    com.example.ui.components.glass.LiquidDroidNavigationBar(
+                                        selectedId = selectedTabId,
+                                        scrollState = liquidDroidScrollState,
+                                        diffusion = currentSettings.navBarActiveTabIntensity,
+                                        onItemSelected = handleTabSelected,
+                                        onItemReselected = handleTabReselected
+                                    )
+                                } else {
+                                    com.example.ui.components.glass.MochyNavigationBar(
+                                        selectedId = selectedTabId,
+                                        onItemSelected = handleTabSelected,
+                                        onItemReselected = handleTabReselected
+                                    )
+                                }
                             }
                         }
 

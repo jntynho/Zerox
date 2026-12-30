@@ -161,11 +161,15 @@ data class SettingsEntity(
 
 enum class NavBarStyle(val id: String, val label: String) {
     MOCHY_FROSTED("MOCHY_FROSTED", "Mochy Frosted"),
+    LIQUID_DROID("LIQUID_DROID", "Liquid Glass"),
     RADIAL_ARC("RADIAL_ARC", "Radial Arc");
 
     companion object {
-        fun fromId(raw: String?): NavBarStyle =
-            if (raw.equals(RADIAL_ARC.id, ignoreCase = true)) RADIAL_ARC else MOCHY_FROSTED
+        fun fromId(raw: String?): NavBarStyle = when {
+            raw.equals(RADIAL_ARC.id, ignoreCase = true) -> RADIAL_ARC
+            raw.equals(LIQUID_DROID.id, ignoreCase = true) -> LIQUID_DROID
+            else -> MOCHY_FROSTED
+        }
     }
 }
 

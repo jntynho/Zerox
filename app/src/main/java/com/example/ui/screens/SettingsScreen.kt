@@ -449,6 +449,14 @@ fun SettingsScreen(
                                         AppMotion.updateDurationMs(clamped)
                                         viewModel.updateSettings { it.copy(animationDurationMs = clamped) }
                                     },
+                                    navBarStyle = currentSettings.navBarStyle,
+                                    onNavBarStyleChange = { next ->
+                                        viewModel.updateSettings { it.copy(navBarStyle = next) }
+                                    },
+                                    navBarDiffusion = currentSettings.navBarActiveTabIntensity,
+                                    onNavBarDiffusionChange = { next ->
+                                        viewModel.updateSettings { it.copy(navBarActiveTabIntensity = next.coerceIn(0f, 1f)) }
+                                    },
                                     heroModeEnabled = currentSettings.heroModeEnabled,
                                     heroCatalogCount = heroCatalogCount,
                                     onOpenHeroMode = { navigateToSection(SettingsSection.HERO_MODE) },
