@@ -3836,11 +3836,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .edit()
             .putBoolean("jav_hide_compilations", enabled)
             .apply()
-        refreshHomeCatalogFilter()
-        refreshHomeSearchFilter(hideCompilations = enabled)
-        refreshActorScreenCaches()
-        refreshStudioScreenCaches()
-        refreshTagScreenCaches()
+        scheduleFilterRefresh(
+            hideJavCompilations = enabled,
+            refreshCatalogs = true,
+            refreshCaches = true
+        )
         scheduleAutoCloudSync()
     }
 
@@ -3851,7 +3851,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .edit()
             .putBoolean("jav_hide_vr", enabled)
             .apply()
-        refreshHomeSearchFilter()
+        scheduleFilterRefresh(
+            hideJavVr = enabled,
+            refreshCatalogs = false,
+            refreshCaches = false
+        )
         scheduleAutoCloudSync()
     }
 
@@ -4041,7 +4045,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         rawScenes: List<StashScene>,
         currentSettings: SettingsEntity = settings.value
     ): List<StashScene> {
-        rawScenes.forEach { scene ->
+        val studioFilterEnabled = currentSettings.enableStudioFilter
+        val seenIds = HashSet<String>(rawScenes.size)
+        val result = ArrayList<StashScene>(rawScenes.size)
+        for (scene in rawScenes) {
             val sName = scene.studioName?.trim()
             val sId = scene.studioId?.trim()
             if (!sName.isNullOrBlank() && !sId.isNullOrBlank()) {
@@ -4052,15 +4059,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (!pName.isNullOrBlank() && !pId.isNullOrBlank()) {
                 blockedStudioNameIdMap[pName.lowercase()] = pId
             }
+            if (studioFilterEnabled && (
+                    isStudioBlocked(scene.studioId, scene.studioName, currentSettings) ||
+                        isStudioBlocked(scene.parentStudioId, scene.parentStudioName, currentSettings)
+                    )
+            ) {
+                continue
+            }
+            if (seenIds.add(scene.id)) {
+                result.add(scene)
+            }
         }
-        return if (currentSettings.enableStudioFilter) {
-            rawScenes.filterNot { scene ->
-                isStudioBlocked(scene.studioId, scene.studioName, currentSettings) ||
-                    isStudioBlocked(scene.parentStudioId, scene.parentStudioName, currentSettings)
-            }.distinctBy { it.id }
-        } else {
-            rawScenes.distinctBy { it.id }
-        }
+        return result
     }
 
     private fun applySceneFilters(
@@ -4086,18 +4096,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun applyHomeFeedFiltersAndOrder(
         rawScenes: List<StashScene>,
         currentSettings: SettingsEntity = settings.value,
-        isLatestSorted: Boolean = false
+        isLatestSorted: Boolean = false,
+        hideJavCompilations: Boolean = _hideJavCompilations.value
     ): List<StashScene> {
         val filtered = applySceneFilters(rawScenes, currentSettings).let { base ->
             val hideUpcoming = currentSettings.hideUpcomingJavScenes
-            val hideJavComp = _hideJavCompilations.value
-            if (!hideUpcoming && !hideJavComp) {
+            if (!hideUpcoming && !hideJavCompilations) {
                 base
             } else {
                 val todayKey = if (hideUpcoming) com.example.data.util.SceneReleasePolicy.currentLocalDateKey() else 0
                 base.filterNot { scene ->
                     (hideUpcoming && com.example.data.util.SceneReleasePolicy.isUpcomingScene(scene, todayKey)) ||
-                        (hideJavComp && scene.isJavStash && StashDbApiService.isCompilationScene(scene))
+                        (hideJavCompilations && scene.isJavStash && StashDbApiService.isCompilationScene(scene))
                 }
             }
         }
@@ -4133,15 +4143,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun refreshActorScreenCaches(currentSettings: SettingsEntity = settings.value) {
+    private fun refreshActorScreenCaches(
+        currentSettings: SettingsEntity = settings.value,
+        hideJavCompilations: Boolean = _hideJavCompilations.value
+    ) {
         val newSignature = buildStudioFilterSignature(currentSettings)
         val compilationSig = buildStashCompilationFilterSignature(currentSettings)
         val isStashCompActive = compilationSig != "0"
-        val keys = synchronized(actorScreenCache) { actorScreenCache.keys.toList() }
-        for (key in keys) {
-            val entry = actorScreenCache[key] ?: continue
+        val entries = synchronized(actorScreenCache) { actorScreenCache.entries.map { it.key to it.value } }
+        for ((key, entry) in entries) {
             val baseRaw = entry.rawScenes.ifEmpty { entry.scenes }
             val effectiveHideStash = !entry.isJavStash && !entry.isPornhubMode && isStashCompActive
+            val effectiveStashSig = if (effectiveHideStash) compilationSig else "0"
             val filtered = if (entry.isPornhubMode) {
                 baseRaw
             } else {
@@ -4149,94 +4162,133 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     baseRaw = baseRaw,
                     currentSettings = currentSettings,
                     effectiveHideStash = effectiveHideStash,
-                    hideJavCompilations = _hideJavCompilations.value,
+                    hideJavCompilations = hideJavCompilations,
                     hideJavVr = entry.hideVr,
                     isJavStash = entry.isJavStash
                 )
             }
+            val keepLoaded = !(filtered.isEmpty() && entry.canLoadMore)
+            val nextHasLoaded = if (keepLoaded) entry.hasLoadedSuccessfully else false
+            if (entry.blockMalePerformers == currentSettings.blockMalePerformers &&
+                entry.hideStashCompilations == effectiveHideStash &&
+                entry.stashCompilationFilterSignature == effectiveStashSig &&
+                entry.hideUpcoming == currentSettings.hideUpcomingJavScenes &&
+                entry.studioFilterSignature == newSignature &&
+                entry.hasLoadedSuccessfully == nextHasLoaded &&
+                entry.scenes == filtered
+            ) {
+                continue
+            }
             synchronized(actorScreenCache) {
                 if (actorScreenCache[key] !== entry) return@synchronized
-                val keepLoaded = !(filtered.isEmpty() && entry.canLoadMore)
                 val storedRaw = if (filtered.size == baseRaw.size) emptyList() else baseRaw
                 actorScreenCache[key] = entry.copy(
                     scenes = filtered,
                     rawScenes = storedRaw,
                     blockMalePerformers = currentSettings.blockMalePerformers,
                     hideStashCompilations = effectiveHideStash,
-                    stashCompilationFilterSignature = if (effectiveHideStash) compilationSig else "0",
+                    stashCompilationFilterSignature = effectiveStashSig,
                     hideUpcoming = currentSettings.hideUpcomingJavScenes,
                     studioFilterSignature = newSignature,
-                    hasLoadedSuccessfully = if (keepLoaded) entry.hasLoadedSuccessfully else false
+                    hasLoadedSuccessfully = nextHasLoaded
                 )
             }
         }
     }
 
-    private fun refreshStudioScreenCaches(currentSettings: SettingsEntity = settings.value) {
+    private fun refreshStudioScreenCaches(
+        currentSettings: SettingsEntity = settings.value,
+        hideJavCompilations: Boolean = _hideJavCompilations.value
+    ) {
         val newSignature = buildStudioFilterSignature(currentSettings)
         val compilationSig = buildStashCompilationFilterSignature(currentSettings)
         val isStashCompActive = compilationSig != "0"
-        val keys = synchronized(studioScreenCache) { studioScreenCache.keys.toList() }
-        for (key in keys) {
-            val entry = studioScreenCache[key] ?: continue
+        val entries = synchronized(studioScreenCache) { studioScreenCache.entries.map { it.key to it.value } }
+        for ((key, entry) in entries) {
             val baseRaw = entry.rawScenes.ifEmpty { entry.scenes }
             val effectiveHideStash = !entry.isJavStash && isStashCompActive
+            val effectiveStashSig = if (effectiveHideStash) compilationSig else "0"
             val filtered = filterCachedScreenScenes(
                 baseRaw = baseRaw,
                 currentSettings = currentSettings,
                 effectiveHideStash = effectiveHideStash,
-                hideJavCompilations = _hideJavCompilations.value,
+                hideJavCompilations = hideJavCompilations,
                 hideJavVr = entry.hideVr,
                 isJavStash = entry.isJavStash
             )
+            val keepLoaded = !(filtered.isEmpty() && entry.canLoadMore)
+            val nextHasLoaded = if (keepLoaded) entry.hasLoadedSuccessfully else false
+            if (entry.blockMalePerformers == currentSettings.blockMalePerformers &&
+                entry.hideStashCompilations == effectiveHideStash &&
+                entry.stashCompilationFilterSignature == effectiveStashSig &&
+                entry.hideUpcoming == currentSettings.hideUpcomingJavScenes &&
+                entry.studioFilterSignature == newSignature &&
+                entry.hasLoadedSuccessfully == nextHasLoaded &&
+                entry.scenes == filtered
+            ) {
+                continue
+            }
             synchronized(studioScreenCache) {
                 if (studioScreenCache[key] !== entry) return@synchronized
-                val keepLoaded = !(filtered.isEmpty() && entry.canLoadMore)
                 val storedRaw = if (filtered.size == baseRaw.size) emptyList() else baseRaw
                 studioScreenCache[key] = entry.copy(
                     scenes = filtered,
                     rawScenes = storedRaw,
                     blockMalePerformers = currentSettings.blockMalePerformers,
                     hideStashCompilations = effectiveHideStash,
-                    stashCompilationFilterSignature = if (effectiveHideStash) compilationSig else "0",
+                    stashCompilationFilterSignature = effectiveStashSig,
                     hideUpcoming = currentSettings.hideUpcomingJavScenes,
                     studioFilterSignature = newSignature,
-                    hasLoadedSuccessfully = if (keepLoaded) entry.hasLoadedSuccessfully else false
+                    hasLoadedSuccessfully = nextHasLoaded
                 )
             }
         }
     }
 
-    private fun refreshTagScreenCaches(currentSettings: SettingsEntity = settings.value) {
+    private fun refreshTagScreenCaches(
+        currentSettings: SettingsEntity = settings.value,
+        hideJavCompilations: Boolean = _hideJavCompilations.value
+    ) {
         val newSignature = buildStudioFilterSignature(currentSettings)
         val compilationSig = buildStashCompilationFilterSignature(currentSettings)
         val isStashCompActive = compilationSig != "0"
-        val keys = synchronized(tagScreenCache) { tagScreenCache.keys.toList() }
-        for (key in keys) {
-            val entry = tagScreenCache[key] ?: continue
+        val entries = synchronized(tagScreenCache) { tagScreenCache.entries.map { it.key to it.value } }
+        for ((key, entry) in entries) {
             val baseRaw = entry.rawScenes.ifEmpty { entry.scenes }
             val effectiveHideStash = !entry.isJavStash && isStashCompActive
+            val effectiveStashSig = if (effectiveHideStash) compilationSig else "0"
             val filtered = filterCachedScreenScenes(
                 baseRaw = baseRaw,
                 currentSettings = currentSettings,
                 effectiveHideStash = effectiveHideStash,
-                hideJavCompilations = _hideJavCompilations.value,
+                hideJavCompilations = hideJavCompilations,
                 hideJavVr = entry.hideVr,
                 isJavStash = entry.isJavStash
             )
+            val keepLoaded = !(filtered.isEmpty() && entry.canLoadMore)
+            val nextHasLoaded = if (keepLoaded) entry.hasLoadedSuccessfully else false
+            if (entry.blockMalePerformers == currentSettings.blockMalePerformers &&
+                entry.hideStashCompilations == effectiveHideStash &&
+                entry.stashCompilationFilterSignature == effectiveStashSig &&
+                entry.hideUpcoming == currentSettings.hideUpcomingJavScenes &&
+                entry.studioFilterSignature == newSignature &&
+                entry.hasLoadedSuccessfully == nextHasLoaded &&
+                entry.scenes == filtered
+            ) {
+                continue
+            }
             synchronized(tagScreenCache) {
                 if (tagScreenCache[key] !== entry) return@synchronized
-                val keepLoaded = !(filtered.isEmpty() && entry.canLoadMore)
                 val storedRaw = if (filtered.size == baseRaw.size) emptyList() else baseRaw
                 tagScreenCache[key] = entry.copy(
                     scenes = filtered,
                     rawScenes = storedRaw,
                     blockMalePerformers = currentSettings.blockMalePerformers,
                     hideStashCompilations = effectiveHideStash,
-                    stashCompilationFilterSignature = if (effectiveHideStash) compilationSig else "0",
+                    stashCompilationFilterSignature = effectiveStashSig,
                     hideUpcoming = currentSettings.hideUpcomingJavScenes,
                     studioFilterSignature = newSignature,
-                    hasLoadedSuccessfully = if (keepLoaded) entry.hasLoadedSuccessfully else false
+                    hasLoadedSuccessfully = nextHasLoaded
                 )
             }
         }
@@ -4295,21 +4347,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (sId != null) {
             blockedStudioNameIdMap[name.lowercase()] = sId
         }
-        val current = settings.value
-        val updatedNames = (current.blockedStudioNames + name).distinctBy { it.lowercase() }
-        val updatedIds = if (sId != null) (current.blockedStudioIds + sId).distinctBy { it.lowercase() } else current.blockedStudioIds
-        val updatedSettings = current.copy(
-            enableStudioFilter = true,
-            blockedStudioNames = updatedNames,
-            blockedStudioIds = updatedIds
-        )
-        updateSettings(updatedSettings)
+        updateSettings { current ->
+            val updatedNames = (current.blockedStudioNames + name).distinctBy { it.lowercase() }
+            val updatedIds = if (sId != null) (current.blockedStudioIds + sId).distinctBy { it.lowercase() } else current.blockedStudioIds
+            current.copy(
+                enableStudioFilter = true,
+                blockedStudioNames = updatedNames,
+                blockedStudioIds = updatedIds
+            )
+        }
     }
 
     fun unblockStudio(studioName: String) {
         val name = studioName.trim()
-        val current = settings.value
-        val updatedNames = current.blockedStudioNames.filterNot { it.equals(name, ignoreCase = true) }
         val allStudiosList = allStudios.value
         val unblockedIds = mutableSetOf<String>()
         blockedStudioNameIdMap.remove(name.lowercase())?.let { unblockedIds.add(it.lowercase()) }
@@ -4317,16 +4367,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             unblockedIds.add(studio.id.lowercase())
             studio.stashDbId?.let { unblockedIds.add(it.lowercase()) }
         }
-        val updatedIds = current.blockedStudioIds.filterNot { it.lowercase() in unblockedIds }
-        val updatedSettings = current.copy(blockedStudioNames = updatedNames, blockedStudioIds = updatedIds)
-        updateSettings(updatedSettings)
+        updateSettings { current ->
+            val updatedNames = current.blockedStudioNames.filterNot { it.equals(name, ignoreCase = true) }
+            val updatedIds = current.blockedStudioIds.filterNot { it.lowercase() in unblockedIds }
+            current.copy(blockedStudioNames = updatedNames, blockedStudioIds = updatedIds)
+        }
     }
 
     fun clearAllBlockedStudios() {
-        val current = settings.value
         blockedStudioNameIdMap.clear()
-        val updatedSettings = current.copy(blockedStudioNames = emptyList(), blockedStudioIds = emptyList())
-        updateSettings(updatedSettings)
+        updateSettings { current ->
+            current.copy(blockedStudioNames = emptyList(), blockedStudioIds = emptyList())
+        }
     }
 
     // Search and Sort
@@ -4454,19 +4506,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile
     private var latestAuthoritativeSettings: SettingsEntity? = null
 
-    val settings: StateFlow<SettingsEntity> = repository.settings
-        .map { it ?: SettingsEntity() }
-        .onEach { emitted ->
-            latestAuthoritativeSettings = emitted
-            hasReceivedRoomSettings = true
-            synchronized(settingsUpdateLock) {
-                if (pendingSettingsWriteCount == 0) {
-                    latestSettingsWriteCandidate = emitted
-                }
-            }
-            persistStartupSettingsSnapshot(emitted)
-        }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, cachedStartupSettingsSnapshot)
+    // Optimistic in-memory StateFlow so settings toggles reflect on frame 0 without waiting for Room SQLite round-trips.
+    private val _optimisticSettings = MutableStateFlow(cachedStartupSettingsSnapshot)
+    val settings: StateFlow<SettingsEntity> = _optimisticSettings.asStateFlow()
 
     val allNotifications = combine(
         repository.allNotifications,
@@ -6153,6 +6195,87 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var pendingSettingsWriteCount: Int = 0
     private val settingsWriteGeneration = java.util.concurrent.atomic.AtomicLong(0L)
 
+    private val filterRefreshLock = Any()
+    private var filterRefreshJob: Job? = null
+    private var pendingFilterCatalogs = false
+    private var pendingFilterCaches = false
+    private var lastAppliedFilterSignature: String? = null
+
+    private fun buildCompositeFilterSignature(
+        currentSettings: SettingsEntity,
+        hideJavCompilations: Boolean = _hideJavCompilations.value,
+        hideJavVr: Boolean = _hideJavVr.value
+    ): String {
+        return buildString(128) {
+            append(if (currentSettings.blockMalePerformers) '1' else '0')
+            append('|')
+            append(buildStudioFilterSignature(currentSettings))
+            append('|')
+            append(if (currentSettings.hideUpcomingJavScenes) '1' else '0')
+            append('|')
+            append(buildStashCompilationFilterSignature(currentSettings))
+            append('|')
+            append(if (hideJavCompilations) '1' else '0')
+            append('|')
+            append(if (hideJavVr) '1' else '0')
+            append('|')
+            append(currentSettings.disabledCatalogIds.joinToString(","))
+        }
+    }
+
+    private fun scheduleFilterRefresh(
+        currentSettings: SettingsEntity = settings.value,
+        hideJavCompilations: Boolean = _hideJavCompilations.value,
+        hideJavVr: Boolean = _hideJavVr.value,
+        force: Boolean = false,
+        refreshCatalogs: Boolean = true,
+        refreshCaches: Boolean = true
+    ) {
+        val nextSig = buildCompositeFilterSignature(currentSettings, hideJavCompilations, hideJavVr)
+        val shouldRun = synchronized(filterRefreshLock) {
+            val sigChanged = lastAppliedFilterSignature != nextSig
+            if (!force && !sigChanged) {
+                false
+            } else {
+                lastAppliedFilterSignature = nextSig
+                if (refreshCatalogs) pendingFilterCatalogs = true
+                if (refreshCaches) pendingFilterCaches = true
+                filterRefreshJob?.cancel()
+                true
+            }
+        }
+        if (!shouldRun) return
+        filterRefreshJob = viewModelScope.launch(Dispatchers.Default) {
+            val (doCatalogs, doCaches) = synchronized(filterRefreshLock) {
+                pendingFilterCatalogs to pendingFilterCaches
+            }
+            if (doCatalogs) {
+                refreshHomeCatalogFilter(currentSettings, hideJavCompilations)
+                coroutineContext.ensureActive()
+                synchronized(filterRefreshLock) {
+                    if (lastAppliedFilterSignature == nextSig) pendingFilterCatalogs = false
+                }
+            }
+            refreshHomeSearchFilter(
+                currentSettings = currentSettings,
+                hideCompilations = hideJavCompilations,
+                hideVr = hideJavVr
+            )
+            if (doCaches) {
+                coroutineContext.ensureActive()
+                refreshActorScreenCaches(currentSettings, hideJavCompilations)
+                coroutineContext.ensureActive()
+                refreshStudioScreenCaches(currentSettings, hideJavCompilations)
+                coroutineContext.ensureActive()
+                refreshTagScreenCaches(currentSettings, hideJavCompilations)
+                coroutineContext.ensureActive()
+                synchronized(filterRefreshLock) {
+                    if (lastAppliedFilterSignature == nextSig) pendingFilterCaches = false
+                }
+            }
+        }
+    }
+
     fun updateSettings(transform: (SettingsEntity) -> SettingsEntity) {
         val transition = synchronized(settingsUpdateLock) {
             val prev = latestSettingsWriteCandidate ?: settings.value
@@ -6179,6 +6302,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun commitSettingsUpdate(prev: SettingsEntity, newSettings: SettingsEntity) {
         val writeGen = settingsWriteGeneration.incrementAndGet()
         latestAuthoritativeSettings = newSettings
+        _optimisticSettings.value = newSettings
         if (prev.realDebridApiKey != newSettings.realDebridApiKey ||
             prev.torboxApiKey != newSettings.torboxApiKey ||
             prev.debridOrder != newSettings.debridOrder
@@ -6250,13 +6374,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (prev.blockMalePerformers != newSettings.blockMalePerformers ||
             studioFilterChanged ||
             releaseFilterChanged ||
-            compilationFilterChanged
+            compilationFilterChanged ||
+            prev.disabledCatalogIds != newSettings.disabledCatalogIds
         ) {
-            refreshHomeCatalogFilter(newSettings)
-            refreshHomeSearchFilter(newSettings)
-            refreshActorScreenCaches(newSettings)
-            refreshStudioScreenCaches(newSettings)
-            refreshTagScreenCaches(newSettings)
+            scheduleFilterRefresh(
+                currentSettings = newSettings,
+                refreshCatalogs = true,
+                refreshCaches = true
+            )
             if (studioFilterChanged && newSettings.enableStudioFilter) {
                 pruneBlockedStudioScreensFromBackStack(newSettings)
             }
@@ -15956,72 +16081,120 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _savedCatalogErrors = MutableStateFlow<Map<String, String>>(emptyMap())
     val savedCatalogErrors: StateFlow<Map<String, String>> = _savedCatalogErrors.asStateFlow()
 
-    private fun refreshHomeCatalogFilter(currentSettings: SettingsEntity = settings.value) {
+    private fun refreshHomeCatalogFilter(
+        currentSettings: SettingsEntity = settings.value,
+        hideJavCompilations: Boolean = _hideJavCompilations.value
+    ) {
         if (_rawHomeStashScenes.value.isNotEmpty()) {
             _homeStashTrendingScenes.value = applyHomeFeedFiltersAndOrder(
                 _rawHomeStashScenes.value,
                 currentSettings,
-                isLatestSorted = false
+                isLatestSorted = false,
+                hideJavCompilations = hideJavCompilations
             )
         }
         if (_rawHomeJavStashScenes.value.isNotEmpty()) {
             _homeJavStashTrendingScenes.value = applyHomeFeedFiltersAndOrder(
                 _rawHomeJavStashScenes.value,
                 currentSettings,
-                isLatestSorted = false
+                isLatestSorted = false,
+                hideJavCompilations = hideJavCompilations
             )
         }
         if (_rawHomeSexMexScenes.value.isNotEmpty()) {
             _homeSexMexLatestScenes.value = applyHomeFeedFiltersAndOrder(
                 _rawHomeSexMexScenes.value,
                 currentSettings,
-                isLatestSorted = false
+                isLatestSorted = false,
+                hideJavCompilations = hideJavCompilations
             )
         }
         val actorSource = _rawSavedActorCatalogs.value.ifEmpty { _savedActorCatalogs.value }
         if (actorSource.isNotEmpty()) {
             _savedActorCatalogs.value = actorSource.mapValues { (_, list) ->
-                applyHomeFeedFiltersAndOrder(list, currentSettings, isLatestSorted = true)
+                applyHomeFeedFiltersAndOrder(
+                    list,
+                    currentSettings,
+                    isLatestSorted = true,
+                    hideJavCompilations = hideJavCompilations
+                )
             }
         }
         val studioSource = _rawSavedStudioCatalogs.value.ifEmpty { _savedStudioCatalogs.value }
         if (studioSource.isNotEmpty()) {
             _savedStudioCatalogs.value = studioSource.mapValues { (_, list) ->
-                applyHomeFeedFiltersAndOrder(list, currentSettings, isLatestSorted = true)
+                applyHomeFeedFiltersAndOrder(
+                    list,
+                    currentSettings,
+                    isLatestSorted = true,
+                    hideJavCompilations = hideJavCompilations
+                )
             }
         }
         val customPhSource = _rawCustomPornhubCatalogScenes.value.ifEmpty { _customPornhubCatalogScenes.value }
         if (customPhSource.isNotEmpty()) {
             _customPornhubCatalogScenes.value = customPhSource.mapValues { (_, list) ->
-                applyHomeFeedFiltersAndOrder(list, currentSettings, isLatestSorted = true)
+                applyHomeFeedFiltersAndOrder(
+                    list,
+                    currentSettings,
+                    isLatestSorted = true,
+                    hideJavCompilations = hideJavCompilations
+                )
             }
         }
         val customXhSource = _rawCustomXhamsterCatalogScenes.value.ifEmpty { _customXhamsterCatalogScenes.value }
         if (customXhSource.isNotEmpty()) {
             _customXhamsterCatalogScenes.value = customXhSource.mapValues { (_, list) ->
-                applyHomeFeedFiltersAndOrder(list, currentSettings, isLatestSorted = true)
+                applyHomeFeedFiltersAndOrder(
+                    list,
+                    currentSettings,
+                    isLatestSorted = true,
+                    hideJavCompilations = hideJavCompilations
+                )
             }
         }
         val heroRawSource = _rawHeroCatalogScenes.value
         if (heroRawSource.isNotEmpty()) {
             _heroCatalogScenes.value = heroRawSource.mapValues { (_, list) ->
-                applyHomeFeedFiltersAndOrder(list, currentSettings, isLatestSorted = true)
+                applyHomeFeedFiltersAndOrder(
+                    list,
+                    currentSettings,
+                    isLatestSorted = true,
+                    hideJavCompilations = hideJavCompilations
+                )
             }
         }
         updateSavedCatalogScenesLocked { currentSaved ->
             if (currentSaved.isEmpty()) currentSaved
-            else currentSaved.map { scene ->
-                StashDbApiService.applyBlockMalePerformersToScene(scene, currentSettings.blockMalePerformers)
+            else {
+                var changed = false
+                val mapped = ArrayList<StashScene>(currentSaved.size)
+                for (scene in currentSaved) {
+                    val next = StashDbApiService.applyBlockMalePerformersToScene(scene, currentSettings.blockMalePerformers)
+                    if (next !== scene) changed = true
+                    mapped.add(next)
+                }
+                if (changed) mapped else currentSaved
             }
         }
         val historyUpdated = synchronized(historyStateLock) {
-            if (_historyScenes.value.isNotEmpty()) {
-                _historyScenes.value = _historyScenes.value.map { scene ->
-                    StashDbApiService.applyBlockMalePerformersToScene(scene, currentSettings.blockMalePerformers)
-                }
-                true
-            } else {
+            val currentHistory = _historyScenes.value
+            if (currentHistory.isEmpty()) {
                 false
+            } else {
+                var changed = false
+                val mapped = ArrayList<StashScene>(currentHistory.size)
+                for (scene in currentHistory) {
+                    val next = StashDbApiService.applyBlockMalePerformersToScene(scene, currentSettings.blockMalePerformers)
+                    if (next !== scene) changed = true
+                    mapped.add(next)
+                }
+                if (changed) {
+                    _historyScenes.value = mapped
+                    true
+                } else {
+                    false
+                }
             }
         }
         if (historyUpdated) {
@@ -20139,9 +20312,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        // Monitor settings to lock app on startup if passcode protection is active and reactively apply catalog/search filters only when filter-relevant fields change
+        // Eagerly mirror Room settings into _optimisticSettings only when no newer local write is pending.
         viewModelScope.launch {
-            var lastFilterSettings: SettingsEntity? = null
+            repository.settings
+                .map { it ?: SettingsEntity() }
+                .collect { emitted ->
+                    hasReceivedRoomSettings = true
+                    val shouldPublish = synchronized(settingsUpdateLock) {
+                        if (pendingSettingsWriteCount == 0) {
+                            latestSettingsWriteCandidate = emitted
+                            latestAuthoritativeSettings = emitted
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (shouldPublish) {
+                        _optimisticSettings.value = emitted
+                        persistStartupSettingsSnapshot(emitted)
+                    }
+                }
+        }
+        // Monitor settings to lock app on startup if passcode protection is active and schedule coalesced background filtering when filter-relevant fields change.
+        viewModelScope.launch {
             settings.collect { currentSettings ->
                 if (currentSettings.isPasscodeEnabled && currentSettings.passcodeHash.isNotBlank()) {
                     if (!_hasUnlockedThisSession) {
@@ -20154,23 +20347,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ) {
                     _isAppLocked.value = false
                 }
-                val prev = lastFilterSettings
-                val filterSettingsChanged = prev == null ||
-                    prev.blockMalePerformers != currentSettings.blockMalePerformers ||
-                    prev.enableStudioFilter != currentSettings.enableStudioFilter ||
-                    prev.blockedStudioNames != currentSettings.blockedStudioNames ||
-                    prev.blockedStudioIds != currentSettings.blockedStudioIds ||
-                    prev.hideUpcomingJavScenes != currentSettings.hideUpcomingJavScenes ||
-                    buildStashCompilationFilterSignature(prev) != buildStashCompilationFilterSignature(currentSettings) ||
-                    prev.disabledCatalogIds != currentSettings.disabledCatalogIds
-                if (filterSettingsChanged) {
-                    lastFilterSettings = currentSettings
-                    refreshHomeCatalogFilter(currentSettings)
-                    refreshHomeSearchFilter(currentSettings)
-                    refreshActorScreenCaches(currentSettings)
-                    refreshStudioScreenCaches(currentSettings)
-                    refreshTagScreenCaches(currentSettings)
-                }
+                scheduleFilterRefresh(
+                    currentSettings = currentSettings,
+                    refreshCatalogs = true,
+                    refreshCaches = true
+                )
             }
         }
         viewModelScope.launch(Dispatchers.Default) {
