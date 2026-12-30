@@ -133,13 +133,30 @@ fun Modifier.liquidGlassCircleSurface(
                     )
                 }
                 else -> {
-                    Modifier.background(
-                        if (isDark) {
-                            Color(0xFF1A1A1E).copy(alpha = (0.64f + 0.24f * clampedDiffusion).coerceIn(0f, 0.94f))
-                        } else {
-                            Color.White.copy(alpha = (0.70f + 0.22f * clampedDiffusion).coerceIn(0f, 0.95f))
-                        }
-                    )
+                    val baseAlpha = if (isDark) {
+                        (0.26f + 0.56f * clampedDiffusion).coerceIn(0.20f, 0.86f)
+                    } else {
+                        (0.34f + 0.52f * clampedDiffusion).coerceIn(0.28f, 0.88f)
+                    }
+                    val sheenTopAlpha = if (isDark) {
+                        (0.16f + 0.08f * (1f - clampedDiffusion)).coerceIn(0.08f, 0.28f)
+                    } else {
+                        (0.55f + 0.20f * (1f - clampedDiffusion)).coerceIn(0.35f, 0.78f)
+                    }
+                    Modifier
+                        .background(
+                            if (isDark) Color(0xFF1A1A1E).copy(alpha = baseAlpha)
+                            else Color.White.copy(alpha = baseAlpha)
+                        )
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = sheenTopAlpha),
+                                    Color.Transparent,
+                                    (if (isDark) Color.White else Color.Black).copy(alpha = sheenTopAlpha * 0.18f),
+                                )
+                            )
+                        )
                 }
             }
         )

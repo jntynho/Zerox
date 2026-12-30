@@ -278,7 +278,6 @@ fun HeaderActionIconButton(
     val showCircles = com.example.ui.theme.LocalShowHeaderIconCircles.current
     val useLiquidGlassCircles = com.example.ui.components.glass.LocalLiquidGlassHeaderCircles.current
     val liquidGlassDiffusion = com.example.ui.components.glass.LocalLiquidGlassHeaderCirclesDiffusion.current
-    val hazeState = com.example.ui.screens.LocalHazeState.current
     val applyLiquidGlass = showCircles && useLiquidGlassCircles
     val isDarkSurface = !colors.isLight
     val resolvedContainer = containerColor ?: colors.buttonContainer
@@ -300,7 +299,7 @@ fun HeaderActionIconButton(
                 .then(
                     if (applyLiquidGlass) {
                         Modifier.liquidGlassCircleSurface(
-                            hazeState = hazeState,
+                            hazeState = null,
                             isDark = isDarkSurface,
                             diffusion = liquidGlassDiffusion,
                             shape = CircleShape

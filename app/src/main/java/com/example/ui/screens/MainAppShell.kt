@@ -595,6 +595,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                     }
                                 )
                         ) {
+                            CompositionLocalProvider(LocalHazeState provides null) {
                             // Layer A: Persistent Tab Host (Home, Directory, Onlyhaven, Kanime, Settings)
                             // Uses a bounded LRU warm tab pool (active + 1 recent tab, or 1 when memory-constrained)
                             // while preserving scroll & UI state across all 5 tabs via SaveableStateHolder.
@@ -1018,6 +1019,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                     }
                                     }
                                 }
+                            }
                             }
                         }
 
