@@ -154,6 +154,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.luminance
 import com.example.ui.components.SceneStageCardTokens
+import com.example.ui.components.glass.liquidGlassRimBorder
 import com.example.ui.theme.privacyImageBlur
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -244,6 +245,7 @@ internal fun SceneDetailsHeroSection(
     )
     val heroShape = RoundedCornerShape(heroCornerRadius)
 
+    val useLiquidGlassCardEdge = com.example.ui.components.glass.LocalLiquidGlassCardEdge.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -254,11 +256,18 @@ internal fun SceneDetailsHeroSection(
             .background(if (applyHeroStageFrame) Color.Black.copy(alpha = 0.30f) else palette.cardBg)
             .then(
                 if (applyHeroStageFrame) {
-                    Modifier.border(
-                        width = SceneStageCardTokens.BorderWidth,
-                        color = SceneStageCardTokens.borderColor(stageIsLight),
-                        shape = heroShape
-                    )
+                    if (useLiquidGlassCardEdge) {
+                        Modifier.liquidGlassRimBorder(
+                            shape = heroShape,
+                            isDark = !stageIsLight
+                        )
+                    } else {
+                        Modifier.border(
+                            width = SceneStageCardTokens.BorderWidth,
+                            color = SceneStageCardTokens.borderColor(stageIsLight),
+                            shape = heroShape
+                        )
+                    }
                 } else {
                     Modifier
                 }
@@ -2336,6 +2345,7 @@ internal fun SceneDetailsTagsSection(
             }
         }
         Spacer(modifier = Modifier.height(10.dp))
+        val useLiquidGlassCardEdge = com.example.ui.components.glass.LocalLiquidGlassCardEdge.current
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2344,10 +2354,19 @@ internal fun SceneDetailsTagsSection(
                     if (useStageCardsStyle) {
                         Modifier
                             .background(brush = SceneStageCardTokens.cardBrush(stageIsLight))
-                            .border(
-                                width = SceneStageCardTokens.BorderWidth,
-                                color = SceneStageCardTokens.borderColor(stageIsLight),
-                                shape = cardShape
+                            .then(
+                                if (useLiquidGlassCardEdge) {
+                                    Modifier.liquidGlassRimBorder(
+                                        shape = cardShape,
+                                        isDark = !stageIsLight
+                                    )
+                                } else {
+                                    Modifier.border(
+                                        width = SceneStageCardTokens.BorderWidth,
+                                        color = SceneStageCardTokens.borderColor(stageIsLight),
+                                        shape = cardShape
+                                    )
+                                }
                             )
                     } else {
                         Modifier

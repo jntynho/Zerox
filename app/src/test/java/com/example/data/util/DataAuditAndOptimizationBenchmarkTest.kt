@@ -801,7 +801,7 @@ class DataAuditAndOptimizationBenchmarkTest {
             navBarBlurDp = 18,
             navBarActiveTabBlurDp = 12,
             navBarActiveTabIntensity = 0.30000001192092896f,
-            navBarStyle = "MOCHY_FROSTED",
+            navBarStyle = "LIQUID_DROID",
             catalogOrder = listOf("pornhub_main", "stash_featured"),
             disabledCatalogIds = listOf("sexmex_main"),
             logoOnLandscape = false,
@@ -1186,7 +1186,7 @@ class DataAuditAndOptimizationBenchmarkTest {
                 studios = emptyList(),
                 bookmarkedIds = emptySet(),
                 savedCatalogScenes = emptyList(),
-                settings = SettingsEntity(navBarStyle = "MOCHY_FROSTED"),
+                settings = SettingsEntity(navBarStyle = "LIQUID_DROID"),
                 uiPrefs = local.uiPrefs
             ).gzipBytes
             assertTrue(vm.importBackupBytes(exportBytes, triggerAutoSync = false).isSuccess)
@@ -1197,7 +1197,7 @@ class DataAuditAndOptimizationBenchmarkTest {
             assertEquals(4, rp.pawchivePostGridColumns)
             assertEquals(18, rp.ekentaiReadingProgress["g1_t1"])
             assertEquals("https://manhwabtt.com/m1/ch-5", rp.manhwaReadingProgress["m1"]?.chapterUrl)
-            assertEquals("MOCHY_FROSTED", reDecoded.settings?.navBarStyle)
+            assertEquals("LIQUID_DROID", reDecoded.settings?.navBarStyle)
         }
     }
 

@@ -1035,32 +1035,35 @@ object VideoResolvers {
             if (millis != null) return millis
         }
 
-        // 2. Try relative date expressions ("yesterday", "today", "23 hours ago", "2 days ago", "3 weeks ago", "5 months ago", "1 year ago")
+        // 2. Try relative date expressions ("yesterday", "today", "23 hours ago", "2d ago", "added 1 day ago", "last week")
         val lower = trimmed.lowercase(java.util.Locale.US)
         val now = System.currentTimeMillis()
         val secondMs = 1_000L
         val minuteMs = 60_000L
         val hourMs = 3_600_000L
         val dayMs = 86_400_000L
-        if (lower == "today" || lower == "just now") {
+        if (lower == "today" || lower == "just now" || lower.contains("today") || lower.contains("just now")) {
             return now
         }
-        if (lower == "yesterday") {
+        if (lower == "yesterday" || lower.contains("yesterday")) {
             return now - dayMs
         }
-        val relMatch = Regex("""(\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago""").find(lower)
+        if (lower == "last week" || lower.contains("last week")) {
+            return now - 7L * dayMs
+        }
+        val relMatch = Regex("""\b(\d+)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks|mo|mon|month|months|y|yr|yrs|year|years)\s+ago\b""").find(lower)
         if (relMatch != null) {
             val amount = relMatch.groupValues[1].toLongOrNull() ?: 0L
             val unit = relMatch.groupValues[2]
             if (amount > 0L) {
                 val delta = when (unit) {
-                    "second" -> amount * secondMs
-                    "minute" -> amount * minuteMs
-                    "hour" -> amount * hourMs
-                    "day" -> amount * dayMs
-                    "week" -> amount * 7L * dayMs
-                    "month" -> amount * 30L * dayMs
-                    "year" -> amount * 365L * dayMs
+                    "s", "sec", "secs", "second", "seconds" -> amount * secondMs
+                    "m", "min", "mins", "minute", "minutes" -> amount * minuteMs
+                    "h", "hr", "hrs", "hour", "hours" -> amount * hourMs
+                    "d", "day", "days" -> amount * dayMs
+                    "w", "wk", "wks", "week", "weeks" -> amount * 7L * dayMs
+                    "mo", "mon", "month", "months" -> amount * 30L * dayMs
+                    "y", "yr", "yrs", "year", "years" -> amount * 365L * dayMs
                     else -> 0L
                 }
                 return now - delta
@@ -1070,12 +1073,13 @@ object VideoResolvers {
             return now
         }
 
-        // 3. Try human-readable formats like "May 14, 2024" or "14 May 2024"
-        val formats = listOf("MMM dd, yyyy", "MMMM dd, yyyy", "dd MMM yyyy", "yyyy/MM/dd")
+        // 3. Try human-readable formats like "May 14, 2024", "May 14th, 2024", or "14 May 2024"
+        val normalizedHuman = trimmed.replace(Regex("""(\d+)(st|nd|rd|th)\b""", RegexOption.IGNORE_CASE), "$1")
+        val formats = listOf("MMM d, yyyy", "MMMM d, yyyy", "d MMM yyyy", "d MMMM yyyy", "yyyy/MM/dd", "yyyy.MM.dd")
         for (pattern in formats) {
             try {
                 val sdf = java.text.SimpleDateFormat(pattern, java.util.Locale.US)
-                val parsed = sdf.parse(trimmed)
+                val parsed = sdf.parse(normalizedHuman)
                 if (parsed != null) {
                     val cal = java.util.Calendar.getInstance().apply {
                         time = parsed

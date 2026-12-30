@@ -69,8 +69,6 @@ fun SettingsDisplayThemeColorsPage(
     onShowCatalogNewBadgeChange: (Boolean) -> Unit = {},
     animationDurationMs: Int = AppMotion.DefaultNormalDurationMs,
     onAnimationDurationMsChange: (Int) -> Unit = {},
-    navBarStyle: String = com.example.data.local.entity.NavBarStyle.MOCHY_FROSTED.id,
-    onNavBarStyleChange: (String) -> Unit = {},
     navBarDiffusion: Float = 0.5f,
     onNavBarDiffusionChange: (Float) -> Unit = {},
     navBarReducedTransparency: Boolean = false,
@@ -85,8 +83,6 @@ fun SettingsDisplayThemeColorsPage(
     val settingsColors = rememberSettingsColors()
     val accent = LocalAccentColor.current
     var showIconStyleDialog by remember { mutableStateOf(false) }
-    var showNavBarStyleDialog by remember { mutableStateOf(false) }
-    val activeNavBarStyleEnum = com.example.data.local.entity.NavBarStyle.fromId(navBarStyle)
     val clampedDiffusion = navBarDiffusion.coerceIn(0f, 1f)
     var draftDiffusion by remember(clampedDiffusion) { mutableStateOf(clampedDiffusion) }
     val parsedIconStyleEnum = AppIconStyle.fromName(iconStyle)
@@ -100,10 +96,17 @@ fun SettingsDisplayThemeColorsPage(
     remember(context) {
         com.example.ui.theme.ThemeTintPreferences.hydrate(context)
         CardBadgeAccentPreferences.hydrate(context)
+        com.example.ui.components.glass.LiquidGlassAppearancePreferences.hydrate(context)
         true
     }
     val tintStrength by com.example.ui.theme.ThemeTintPreferences.tintStrength.collectAsState()
     val accentCardBadges by CardBadgeAccentPreferences.useAccent.collectAsStateWithLifecycle()
+    val liquidGlassCardEdge by com.example.ui.components.glass.LiquidGlassAppearancePreferences.cardEdgeEnabled.collectAsStateWithLifecycle()
+    val liquidGlassHeaderCircles by com.example.ui.components.glass.LiquidGlassAppearancePreferences.headerCirclesEnabled.collectAsStateWithLifecycle()
+    val liquidGlassHeaderCirclesDiffusion by com.example.ui.components.glass.LiquidGlassAppearancePreferences.headerCirclesDiffusion.collectAsStateWithLifecycle()
+    var draftCircleDiffusion by remember(liquidGlassHeaderCirclesDiffusion) {
+        mutableStateOf(liquidGlassHeaderCirclesDiffusion.coerceIn(0f, 1f))
+    }
 
     val clampedAnimationMs = animationDurationMs.coerceIn(AppMotion.MinDurationMs, AppMotion.MaxDurationMs)
     var draftAnimationMs by remember(clampedAnimationMs) { mutableStateOf(clampedAnimationMs) }
@@ -167,6 +170,150 @@ fun SettingsDisplayThemeColorsPage(
                     },
                     onClick = { onShowHeaderIconCirclesChange(!showHeaderIconCircles) },
                     modifier = Modifier.testTag("settings_header_icon_circles_row")
+                )
+
+                SettingsExpandableVisibility(
+                    visible = showHeaderIconCircles,
+                    label = "liquid_glass_header_circles_visibility"
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsDivider()
+
+                        SettingsRow(
+                            title = stringResource(id = R.string.settings_liquid_glass_header_circles_title),
+                            trailing = {
+                                AppSwitch(
+                                    checked = liquidGlassHeaderCircles,
+                                    onCheckedChange = { next ->
+                                        com.example.ui.components.glass.LiquidGlassAppearancePreferences.setHeaderCirclesEnabled(context, next)
+                                        onPreferenceChanged()
+                                    },
+                                    modifier = Modifier.testTag("liquid_glass_header_circles_switch")
+                                )
+                            },
+                            onClick = {
+                                com.example.ui.components.glass.LiquidGlassAppearancePreferences.setHeaderCirclesEnabled(context, !liquidGlassHeaderCircles)
+                                onPreferenceChanged()
+                            },
+                            modifier = Modifier.testTag("settings_liquid_glass_header_circles_row")
+                        )
+
+                        SettingsExpandableVisibility(
+                            visible = liquidGlassHeaderCircles,
+                            label = "liquid_glass_header_circles_diffusion_visibility"
+                        ) {
+                            val circleDiffPercent = (draftCircleDiffusion * 100f).roundToInt().coerceIn(0, 100)
+                            val isDefaultCircleDiff = circleDiffPercent == 50
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = stringResource(id = R.string.settings_liquid_glass_diffusion_title),
+                                        style = MaterialTheme.typography.bodyLarge.copy(
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = settingsColors.textPrimary
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (!isDefaultCircleDiff) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clip(CircleShape)
+                                                    .clickable(role = Role.Button) {
+                                                        draftCircleDiffusion = 0.5f
+                                                        com.example.ui.components.glass.LiquidGlassAppearancePreferences.setHeaderCirclesDiffusion(context, 0.5f)
+                                                        onPreferenceChanged()
+                                                    }
+                                                    .testTag("header_circles_diffusion_reset_button"),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(settingsColors.buttonContainer)
+                                                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = "Reset",
+                                                        style = MaterialTheme.typography.labelMedium.copy(
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            fontSize = 11.5.sp
+                                                        ),
+                                                        color = settingsColors.textPrimary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            text = "$circleDiffPercent%",
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp
+                                            ),
+                                            color = accent,
+                                            modifier = Modifier.testTag("header_circles_diffusion_value")
+                                        )
+                                    }
+                                }
+
+                                SmoothFluidSlider(
+                                    value = draftCircleDiffusion,
+                                    onValueChange = { raw ->
+                                        val clamped = raw.coerceIn(0f, 1f)
+                                        draftCircleDiffusion = clamped
+                                        com.example.ui.components.glass.LiquidGlassAppearancePreferences.setHeaderCirclesDiffusion(context, clamped)
+                                    },
+                                    onValueChangeFinished = {
+                                        com.example.ui.components.glass.LiquidGlassAppearancePreferences.setHeaderCirclesDiffusion(context, draftCircleDiffusion)
+                                        onPreferenceChanged()
+                                    },
+                                    valueRange = 0f..1f,
+                                    activeColor = accent,
+                                    inactiveTrackColor = settingsColors.divider.copy(alpha = 0.25f),
+                                    trackHeight = 6.dp,
+                                    thumbDiameter = 16.dp,
+                                    expandedThumbDiameter = 20.dp,
+                                    testTag = "header_circles_diffusion_slider",
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title = stringResource(id = R.string.settings_liquid_glass_card_edges_title),
+                    trailing = {
+                        AppSwitch(
+                            checked = liquidGlassCardEdge,
+                            onCheckedChange = { next ->
+                                com.example.ui.components.glass.LiquidGlassAppearancePreferences.setCardEdgeEnabled(context, next)
+                                onPreferenceChanged()
+                            },
+                            modifier = Modifier.testTag("liquid_glass_card_edges_switch")
+                        )
+                    },
+                    onClick = {
+                        com.example.ui.components.glass.LiquidGlassAppearancePreferences.setCardEdgeEnabled(context, !liquidGlassCardEdge)
+                        onPreferenceChanged()
+                    },
+                    modifier = Modifier.testTag("settings_liquid_glass_card_edges_row")
                 )
 
                 SettingsDivider()
@@ -400,165 +547,99 @@ fun SettingsDisplayThemeColorsPage(
         }
         Spacer(modifier = Modifier.height(SettingsTokens.GroupSpacing))
 
-        // Navigation Bar style (Mochy Frosted / Liquid Glass) & Diffusion (扩散)
+        // Liquid Glass Navigation Bar settings
         Column {
             SettingsSectionHeader(text = "Navigation Bar")
             GroupedCard {
-                SettingsRow(
-                    title = "Navigation Bar Style",
-                    trailing = {
-                        SettingsValueChevron(
-                            value = activeNavBarStyleEnum.label,
-                            colors = settingsColors
-                        )
-                    },
-                    onClick = { showNavBarStyleDialog = true },
-                    modifier = Modifier.testTag("settings_nav_bar_style_row")
-                )
-
-                if (activeNavBarStyleEnum == com.example.data.local.entity.NavBarStyle.LIQUID_DROID) {
-                    SettingsDivider()
-                    val diffusionPercent = (draftDiffusion * 100f).roundToInt().coerceIn(0, 100)
-                    val isDefaultDiffusion = diffusionPercent == 50
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                val diffusionPercent = (draftDiffusion * 100f).roundToInt().coerceIn(0, 100)
+                val isDefaultDiffusion = diffusionPercent == 50
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Diffusion (扩散)",
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = settingsColors.textPrimary
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (!isDefaultDiffusion) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(settingsColors.buttonContainer)
-                                            .clickable {
-                                                draftDiffusion = 0.5f
-                                                onNavBarDiffusionChange(0.5f)
-                                            }
-                                            .padding(horizontal = 9.dp, vertical = 4.dp)
-                                            .testTag("nav_bar_diffusion_reset_button"),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "Reset",
-                                            style = MaterialTheme.typography.labelMedium.copy(
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 11.5.sp
-                                            ),
-                                            color = settingsColors.textPrimary
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = "$diffusionPercent%",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp
-                                    ),
-                                    color = accent,
-                                    modifier = Modifier.testTag("nav_bar_diffusion_value")
-                                )
-                            }
-                        }
-
-                        SmoothFluidSlider(
-                            value = draftDiffusion,
-                            onValueChange = { raw -> draftDiffusion = raw.coerceIn(0f, 1f) },
-                            onValueChangeFinished = { onNavBarDiffusionChange(draftDiffusion) },
-                            valueRange = 0f..1f,
-                            activeColor = accent,
-                            inactiveTrackColor = settingsColors.divider.copy(alpha = 0.25f),
-                            trackHeight = 6.dp,
-                            thumbDiameter = 16.dp,
-                            expandedThumbDiameter = 20.dp,
-                            testTag = "nav_bar_diffusion_slider",
-                            modifier = Modifier.fillMaxWidth()
+                        Text(
+                            text = "Diffusion",
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = settingsColors.textPrimary
                         )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (!isDefaultDiffusion) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(settingsColors.buttonContainer)
+                                        .clickable {
+                                            draftDiffusion = 0.5f
+                                            onNavBarDiffusionChange(0.5f)
+                                        }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                        .testTag("nav_bar_diffusion_reset_button"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Reset",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.5.sp
+                                        ),
+                                        color = settingsColors.textPrimary
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "$diffusionPercent%",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                ),
+                                color = accent,
+                                modifier = Modifier.testTag("nav_bar_diffusion_value")
+                            )
+                        }
                     }
 
-                    SettingsDivider()
-
-                    SettingsRow(
-                        title = "Reduced Transparency (降低透明度)",
-                        trailing = {
-                            AppSwitch(
-                                checked = navBarReducedTransparency,
-                                onCheckedChange = onNavBarReducedTransparencyChange,
-                                modifier = Modifier.testTag("nav_bar_reduced_transparency_switch")
-                            )
-                        },
-                        onClick = { onNavBarReducedTransparencyChange(!navBarReducedTransparency) },
-                        modifier = Modifier.testTag("settings_nav_bar_reduced_transparency_row")
+                    SmoothFluidSlider(
+                        value = draftDiffusion,
+                        onValueChange = { raw -> draftDiffusion = raw.coerceIn(0f, 1f) },
+                        onValueChangeFinished = { onNavBarDiffusionChange(draftDiffusion) },
+                        valueRange = 0f..1f,
+                        activeColor = accent,
+                        inactiveTrackColor = settingsColors.divider.copy(alpha = 0.25f),
+                        trackHeight = 6.dp,
+                        thumbDiameter = 16.dp,
+                        expandedThumbDiameter = 20.dp,
+                        testTag = "nav_bar_diffusion_slider",
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
-            }
-        }
-    }
 
-    if (showNavBarStyleDialog) {
-        SettingsModalBottomSheet(
-            title = "Navigation Bar Style",
-            onDismissRequest = { showNavBarStyleDialog = false },
-            colors = settingsColors,
-            modifier = Modifier.testTag("nav_bar_style_picker_dialog")
-        ) {
-            val animatedDismiss = LocalBottomSheetDismiss.current ?: { showNavBarStyleDialog = false }
-            val styleOptions = listOf(
-                com.example.data.local.entity.NavBarStyle.MOCHY_FROSTED,
-                com.example.data.local.entity.NavBarStyle.LIQUID_DROID,
-            )
-            GroupedCard {
-                styleOptions.forEachIndexed { idx, styleOption ->
-                    val isSelected = activeNavBarStyleEnum == styleOption
-                    SettingsRow(
-                        title = styleOption.label,
-                        trailing = {
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = appIcon(AppIconRole.CHECK),
-                                    contentDescription = null,
-                                    tint = accent,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        },
-                        onClick = {
-                            onNavBarStyleChange(styleOption.id)
-                            animatedDismiss()
-                        },
-                        modifier = Modifier.testTag("nav_bar_style_option_${styleOption.id}")
-                    )
-                    if (idx < styleOptions.lastIndex) SettingsDivider()
-                }
-            }
-            Spacer(modifier = Modifier.height(14.dp))
-            Button(
-                onClick = animatedDismiss,
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = settingsColors.buttonContainer,
-                    contentColor = settingsColors.textPrimary
-                ),
-                modifier = Modifier.fillMaxWidth().height(46.dp)
-            ) {
-                Text(text = "Done", fontWeight = FontWeight.SemiBold)
+                SettingsDivider()
+
+                SettingsRow(
+                    title = "Reduced Transparency",
+                    trailing = {
+                        AppSwitch(
+                            checked = navBarReducedTransparency,
+                            onCheckedChange = onNavBarReducedTransparencyChange,
+                            modifier = Modifier.testTag("nav_bar_reduced_transparency_switch")
+                        )
+                    },
+                    onClick = { onNavBarReducedTransparencyChange(!navBarReducedTransparency) },
+                    modifier = Modifier.testTag("settings_nav_bar_reduced_transparency_row")
+                )
             }
         }
     }

@@ -34,7 +34,6 @@ import com.example.AppMemoryGuard
 import com.example.R
 import com.example.data.local.entity.SettingsEntity
 import com.example.network.NetworkClient
-import com.example.ui.components.glass.MochyFrostGrainBrush
 import com.example.ui.theme.LexendFontFamily
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.icons.AppIconRole
@@ -176,7 +175,6 @@ fun UiEngineWarmupSandbox(
 
 @Composable
 private fun UnderCurtainSafeShaderWarmupNode(accentColor: Color) {
-    val grainBrush = remember { runCatching { MochyFrostGrainBrush }.getOrNull() }
     val linearBrush = remember(accentColor) {
         Brush.linearGradient(
             colors = listOf(accentColor, Color.White, Color.Transparent)
@@ -206,9 +204,6 @@ private fun UnderCurtainSafeShaderWarmupNode(accentColor: Color) {
                 size = Size(size.width, size.height),
                 cornerRadius = CornerRadius(12f, 12f)
             )
-            if (grainBrush != null) {
-                drawRect(brush = grainBrush, alpha = 0.08f)
-            }
         }
     }
 }
@@ -253,7 +248,6 @@ internal fun prewarmLightweightLibraries(
         Coil.imageLoader(context.applicationContext)
     }
     if (allowShaderPrebuild) {
-        runCatching { MochyFrostGrainBrush }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching { HeroWipeBlurCache.get(18f) }
         }

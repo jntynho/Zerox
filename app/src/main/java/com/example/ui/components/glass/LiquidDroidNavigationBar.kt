@@ -100,7 +100,7 @@ import kotlin.math.sign
 
 // Compact port of LiquidDroid/Glasmio's split-free LiquidDock (GlasmioNavigationBar),
 // GlasmioNavigationScrollState (scroll-away collapse to the left active-tab circle),
-// and GlassDiffusion (扩散) material weights, wired directly to the app's own
+// and GlassDiffusion material weights, wired directly to the app's own
 // AppIconRole icons (Outline / Broken / active Solid) with zero extra dependencies.
 
 private val LiquidSurfaceHeight = 58.dp
@@ -226,37 +226,15 @@ fun rememberLiquidDroidScrollState(): LiquidDroidScrollState {
     return state
 }
 
-// --- GlassDiffusion (扩散) formulas from Glasmio's GlassDiffusion.kt ---
-private fun lowerDiffusion(d: Float): Float = (2f * d).coerceIn(0f, 1f)
-private fun upperDiffusion(d: Float): Float = ((d - 0.5f) * 2f).coerceIn(0f, 1f)
+// --- GlassDiffusion formulas shared via LiquidGlassTokens ---
+private fun liquidGlassFaceFill(isDark: Boolean, diffusion: Float): Color =
+    LiquidGlassTokens.faceFill(isDark, diffusion)
 
-private fun liquidGlassFaceFill(isDark: Boolean, diffusion: Float): Color {
-    val d = diffusion.coerceIn(0f, 1f)
-    return if (isDark) {
-        if (d <= 0.5f) {
-            Color(0xFF141416).copy(alpha = 0.08f + 0.22f * lowerDiffusion(d))
-        } else {
-            Color(red = 0.125f, green = 0.125f, blue = 0.125f, alpha = 0.30f + 0.42f * upperDiffusion(d))
-        }
-    } else {
-        if (d < 0.5f) {
-            Color.White.copy(alpha = 0.08f + 0.22f * lowerDiffusion(d))
-        } else {
-            Color.White.copy(alpha = 0.30f + 0.40f * upperDiffusion(d))
-        }
-    }
-}
+private fun liquidGlassBlurDp(diffusion: Float): Float =
+    LiquidGlassTokens.blurDp(diffusion)
 
-private fun liquidGlassBlurDp(diffusion: Float): Float {
-    val d = diffusion.coerceIn(0f, 1f)
-    return if (d < 0.5f) 4f + 16f * lowerDiffusion(d) else 20f + 16f * upperDiffusion(d)
-}
-
-private fun liquidGlassRimAlpha(isDark: Boolean, diffusion: Float): Float {
-    val d = diffusion.coerceIn(0f, 1f)
-    val base = if (isDark) 0.22f else 0.48f
-    return (base + 0.14f * (1f - d)).coerceIn(0.14f, 0.72f)
-}
+private fun liquidGlassRimAlpha(isDark: Boolean, diffusion: Float): Float =
+    LiquidGlassTokens.rimAlpha(isDark, diffusion)
 
 private fun liquidPressScale(expandedWidth: Float, expandedHeight: Float, compactSize: Float, compactProgress: Float, press: Float): Float {
     fun liftPoints(shortDim: Float, longDim: Float): Float =
@@ -275,7 +253,7 @@ private fun liquidPressScale(expandedWidth: Float, expandedHeight: Float, compac
  * - App's native [appIcon] system (Outline / Broken / active Solid)
  * - Exact scroll-collapse morph to the left into a compact circle displaying the active tab
  * - Drag-to-scrub liquid lens + tap-to-expand when compact
- * - Configurable [diffusion] (`扩散`, 0f..1f, default 0.5f) and [reducedTransparency] (`降低透明度`)
+ * - Configurable [diffusion] (0f..1f, default 0.5f) and [reducedTransparency]
  */
 @Composable
 fun LiquidDroidNavigationBar(
@@ -341,13 +319,7 @@ fun LiquidDroidNavigationBar(
     val rimAlpha = liquidGlassRimAlpha(isDark, clampedDiffusion)
     val blurDp = liquidGlassBlurDp(clampedDiffusion).dp
     val rimBrush = remember(isDark, rimAlpha) {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = rimAlpha),
-                Color.White.copy(alpha = rimAlpha * 0.25f),
-                (if (isDark) Color.White else Color.Black).copy(alpha = rimAlpha * 0.45f),
-            )
-        )
+        LiquidGlassTokens.rimBrush(isDark = isDark, rimAlpha = rimAlpha)
     }
 
     Box(

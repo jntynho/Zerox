@@ -972,7 +972,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             SettingsEntity(
                 currentTheme = prefs.getString("startup_theme_name", "Dark") ?: "Dark",
-                accentColorHex = prefs.getString("startup_accent_hex", "florid_red") ?: "florid_red",
+                accentColorHex = prefs.getString("startup_accent_hex", "white") ?: "white",
                 iconStyle = prefs.getString("startup_icon_style", "OUTLINE") ?: "OUTLINE",
                 betaTestPrivacy = prefs.getBoolean("startup_beta_privacy", false),
                 edgeEffectEnabled = false,
@@ -982,7 +982,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 navBarActiveTabBlurDp = prefs.getInt("startup_nav_active_blur_dp", 16),
                 navBarActiveTabIntensity = prefs.getFloat("startup_nav_active_intensity", 0.6f),
                 navBarStyle = com.example.data.local.entity.NavBarStyle.fromId(
-                    prefs.getString("startup_nav_bar_style", com.example.data.local.entity.NavBarStyle.MOCHY_FROSTED.id)
+                    prefs.getString("startup_nav_bar_style", com.example.data.local.entity.NavBarStyle.LIQUID_DROID.id)
                 ).id,
                 showSavedPerformerHeartBadge = true,
                 sceneDetailsDominantColor = prefs.getBoolean("startup_scene_details_dominant_color", false),
@@ -15011,7 +15011,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val dateLabel = when {
             item.formattedDate.isNotBlank() -> item.formattedDate
-            item.duration.isNotBlank() -> item.duration
+            item.uploadDateMillis != null && item.uploadDateMillis > 0L ->
+                XhamsterCatalogScraper.formatMillisToCardDate(item.uploadDateMillis).ifBlank { null }
+            item.uploadDateText.isNotBlank() -> {
+                val parsedMs = VideoResolvers.parsePornhubDateToMillis(item.uploadDateText)
+                XhamsterCatalogScraper.formatMillisToCardDate(parsedMs).ifBlank { item.uploadDateText.trim() }
+            }
             else -> null
         }
         val sceneId = if (item.id.startsWith("xh_", ignoreCase = true)) item.id else "xh_${item.id}"
@@ -15189,6 +15194,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             emptyList()
         }
         val formattedDateStr = enriched.formattedDate.ifBlank {
+            PornhubScraper.formatMillisToCardDate(enriched.uploadDateMillis)
+        }.ifBlank {
             PornhubScraper.formatRawPornhubDate(enriched.uploadDateText).second
         }
         val dateLabel = formattedDateStr.ifBlank { null }

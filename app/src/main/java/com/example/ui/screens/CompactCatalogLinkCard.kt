@@ -107,6 +107,8 @@ import com.example.ui.components.formatDisplayDate
 import com.example.ui.components.isAppLightTheme
 import com.example.ui.components.rememberSceneCoverRevealState
 import com.example.ui.components.sharedShimmerBackground
+import com.example.ui.components.glass.LocalLiquidGlassCardEdge
+import com.example.ui.components.glass.liquidGlassRimBorder
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.LocalVaultPalette
@@ -474,6 +476,8 @@ fun CompactCatalogLinkCard(
         modifier = modifier.testTag("catalog_link_card_${scene.id}")
     ) {
         // 1. Cover Box (16:9 for StashDB, 545:366 for JAVStash.org)
+        val useLiquidGlassCardEdge = LocalLiquidGlassCardEdge.current
+        val isDarkCardSurface = !isAppLightTheme()
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -483,6 +487,11 @@ fun CompactCatalogLinkCard(
                 .then(
                     if (isMultiSelectMode && isSelectedInMultiSelect) {
                         Modifier.border(2.2.dp, accent, cardShape)
+                    } else if (useLiquidGlassCardEdge) {
+                        Modifier.liquidGlassRimBorder(
+                            shape = cardShape,
+                            isDark = isDarkCardSurface
+                        )
                     } else {
                         Modifier
                     }
@@ -814,9 +823,10 @@ fun CompactCatalogLinkCard(
                 )
             }
 
-            if (landscapeLogoState.showCatalogNewBadge && !isMultiSelectMode && !isSwipeTrailerActive && coverReadyAlpha > 0.01f) {
-                val isNewRecentScene = remember(scene.date) {
-                    SceneReleasePolicy.isRecentNewScene(scene, maxAgeDays = 3)
+            if (landscapeLogoState.showCatalogNewBadge && !isMultiSelectMode && !isSwipeTrailerActive) {
+                val todayDateKey = remember { SceneReleasePolicy.currentLocalDateKey() }
+                val isNewRecentScene = remember(scene.id, scene.date, todayDateKey) {
+                    SceneReleasePolicy.isRecentNewScene(scene, maxAgeDays = 3, todayDateKey = todayDateKey)
                 }
                 if (isNewRecentScene) {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {

@@ -2115,8 +2115,19 @@ object XhamsterCatalogScraper {
 
         val createdEpoch = vObj.optLong("created", 0L).takeIf { it > 0L }
             ?: vObj.optLong("publishedAt", 0L).takeIf { it > 0L }
+            ?: vObj.optLong("createdAt", 0L).takeIf { it > 0L }
+            ?: vObj.optLong("uploaded", 0L).takeIf { it > 0L }
+        val rawJsonDateText = listOf(
+            vObj.optString("datePublished"),
+            vObj.optString("uploadDate"),
+            vObj.optString("publishDate"),
+            vObj.optString("published"),
+            vObj.optString("dateText"),
+            vObj.optString("createdAt")
+        ).map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }.orEmpty()
         val uploadMillis = createdEpoch?.let { if (it < 10_000_000_000L) it * 1000L else it }
-        val formattedDate = formatMillisToCardDate(uploadMillis)
+            ?: rawJsonDateText.takeIf { it.isNotEmpty() }?.let { VideoResolvers.parsePornhubDateToMillis(it) }
+        val formattedDate = formatMillisToCardDate(uploadMillis).ifBlank { rawJsonDateText }
 
         val viewsNum = vObj.optLong("views", 0L)
         val viewsStr = when {
@@ -2182,6 +2193,7 @@ object XhamsterCatalogScraper {
             rating = ratingStr,
             uploadDateMillis = uploadMillis,
             formattedDate = formattedDate,
+            uploadDateText = rawJsonDateText,
             qualityLabel = qualityLabel,
             studioName = "xHamster",
             uploaderName = uploaderName,

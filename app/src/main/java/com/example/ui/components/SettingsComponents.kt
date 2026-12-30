@@ -57,6 +57,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.ui.components.glass.liquidGlassCircleSurface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -275,9 +276,14 @@ fun HeaderActionIconButton(
     content: @Composable (iconSize: Dp, showCircles: Boolean) -> Unit
 ) {
     val showCircles = com.example.ui.theme.LocalShowHeaderIconCircles.current
+    val useLiquidGlassCircles = com.example.ui.components.glass.LocalLiquidGlassHeaderCircles.current
+    val liquidGlassDiffusion = com.example.ui.components.glass.LocalLiquidGlassHeaderCirclesDiffusion.current
+    val hazeState = com.example.ui.screens.LocalHazeState.current
+    val applyLiquidGlass = showCircles && useLiquidGlassCircles
+    val isDarkSurface = !colors.isLight
     val resolvedContainer = containerColor ?: colors.buttonContainer
     val bgColor by animateColorAsState(
-        targetValue = if (showCircles) resolvedContainer else Color.Transparent,
+        targetValue = if (showCircles && !applyLiquidGlass) resolvedContainer else Color.Transparent,
         animationSpec = AppMotion.DefaultColorSpec,
         label = "header_action_circle_bg"
     )
@@ -291,8 +297,20 @@ fun HeaderActionIconButton(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .size(if (showCircles) SettingsTokens.TopBarButtonSize else 42.dp)
-                .clip(CircleShape)
-                .background(bgColor)
+                .then(
+                    if (applyLiquidGlass) {
+                        Modifier.liquidGlassCircleSurface(
+                            hazeState = hazeState,
+                            isDark = isDarkSurface,
+                            diffusion = liquidGlassDiffusion,
+                            shape = CircleShape
+                        )
+                    } else {
+                        Modifier
+                            .clip(CircleShape)
+                            .background(bgColor)
+                    }
+                )
                 .clickable(
                     enabled = enabled,
                     role = Role.Button,

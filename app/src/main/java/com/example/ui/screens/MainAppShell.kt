@@ -402,12 +402,8 @@ fun MainAppShell(viewModel: MainViewModel) {
     val keepHazeCapture = navBarVisibleState.currentState || navBarVisibleState.targetState
     val hazeState = remember { HazeState() }
 
-    val activeNavBarStyle = remember(currentSettings.navBarStyle) {
-        com.example.data.local.entity.NavBarStyle.fromId(currentSettings.navBarStyle)
-    }
-    val isLiquidDroidNav = activeNavBarStyle == com.example.data.local.entity.NavBarStyle.LIQUID_DROID
     val liquidDroidScrollState = com.example.ui.components.glass.rememberLiquidDroidScrollState()
-    LaunchedEffect(currentScreen.canonicalKey, isLiquidDroidNav) {
+    LaunchedEffect(currentScreen.canonicalKey) {
         liquidDroidScrollState.expand()
     }
 
@@ -438,7 +434,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                         modifier = Modifier
                             .fillMaxSize()
                             .then(
-                                if (isLiquidDroidNav && shouldShowBottomBar) {
+                                if (shouldShowBottomBar) {
                                     Modifier.nestedScroll(liquidDroidScrollState.nestedScrollConnection)
                                 } else {
                                     Modifier
@@ -1092,22 +1088,14 @@ fun MainAppShell(viewModel: MainViewModel) {
                                     handleTabReselectedById(item.id)
                                 }
 
-                                if (isLiquidDroidNav) {
-                                    com.example.ui.components.glass.LiquidDroidNavigationBar(
-                                        selectedId = selectedTabId,
-                                        scrollState = liquidDroidScrollState,
-                                        diffusion = currentSettings.navBarActiveTabIntensity,
-                                        reducedTransparency = currentSettings.navBarActiveTabBlurDp == 1,
-                                        onItemSelected = handleTabSelected,
-                                        onItemReselected = handleTabReselected
-                                    )
-                                } else {
-                                    com.example.ui.components.glass.MochyNavigationBar(
-                                        selectedId = selectedTabId,
-                                        onItemSelected = handleTabSelected,
-                                        onItemReselected = handleTabReselected
-                                    )
-                                }
+                                com.example.ui.components.glass.LiquidDroidNavigationBar(
+                                    selectedId = selectedTabId,
+                                    scrollState = liquidDroidScrollState,
+                                    diffusion = currentSettings.navBarActiveTabIntensity,
+                                    reducedTransparency = currentSettings.navBarActiveTabBlurDp == 1,
+                                    onItemSelected = handleTabSelected,
+                                    onItemReselected = handleTabReselected
+                                )
                             }
                         }
 

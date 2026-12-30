@@ -46,6 +46,7 @@ import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
+import com.example.ui.components.glass.liquidGlassRimBorder
 import com.example.ui.theme.privacyImageBlur
 
 val PhotosetCardShape: Shape = RoundedCornerShape(16.dp)
@@ -233,6 +234,7 @@ fun PhotosetEditorialCard(
         builder.build()
     }
 
+    val useLiquidGlassCardEdge = com.example.ui.components.glass.LocalLiquidGlassCardEdge.current
     val cardShape = PhotosetCardShape
 
     Box(
@@ -241,11 +243,18 @@ fun PhotosetEditorialCard(
             .background(if (useStageStyle) Color.Black.copy(alpha = 0.28f) else palette.cardBg)
             .then(
                 if (useStageStyle) {
-                    Modifier.border(
-                        width = SceneStageCardTokens.BorderWidth,
-                        color = SceneStageCardTokens.borderColor(stageIsLight),
-                        shape = cardShape
-                    )
+                    if (useLiquidGlassCardEdge) {
+                        Modifier.liquidGlassRimBorder(
+                            shape = cardShape,
+                            isDark = !stageIsLight
+                        )
+                    } else {
+                        Modifier.border(
+                            width = SceneStageCardTokens.BorderWidth,
+                            color = SceneStageCardTokens.borderColor(stageIsLight),
+                            shape = cardShape
+                        )
+                    }
                 } else {
                     Modifier
                 }
@@ -414,6 +423,7 @@ fun PhotosetMoreGalleryCard(
             )
         }
     }
+    val useLiquidGlassCardEdge = com.example.ui.components.glass.LocalLiquidGlassCardEdge.current
     val cardShape = PhotosetCardShape
 
     Box(
@@ -422,11 +432,18 @@ fun PhotosetMoreGalleryCard(
             .background(brush = cardBrush)
             .then(
                 if (useStageStyle) {
-                    Modifier.border(
-                        width = SceneStageCardTokens.BorderWidth,
-                        color = SceneStageCardTokens.borderColor(stageIsLight),
-                        shape = cardShape
-                    )
+                    if (useLiquidGlassCardEdge) {
+                        Modifier.liquidGlassRimBorder(
+                            shape = cardShape,
+                            isDark = !stageIsLight
+                        )
+                    } else {
+                        Modifier.border(
+                            width = SceneStageCardTokens.BorderWidth,
+                            color = SceneStageCardTokens.borderColor(stageIsLight),
+                            shape = cardShape
+                        )
+                    }
                 } else {
                     Modifier
                 }

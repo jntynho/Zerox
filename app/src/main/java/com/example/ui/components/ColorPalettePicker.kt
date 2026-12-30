@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -150,15 +151,23 @@ fun ColorPalettePicker(
                     ) {
                         presets.forEach { colorPalette ->
                             val isSelected = activeStaticPreset.id == colorPalette.id
-                            val swatchColor = if (settingsColors.isLight) {
-                                colorPalette.lightPrimary
+                            val isWhitePreset = colorPalette.id == MaterialYouColorPresets.DEFAULT_ID
+                            val swatchColor = when {
+                                isWhitePreset -> Color.White
+                                settingsColors.isLight -> colorPalette.lightPrimary
+                                else -> colorPalette.darkPrimary
+                            }
+                            val ringColor = if (isWhitePreset && settingsColors.isLight) {
+                                Color(0xFF18181B)
                             } else {
-                                colorPalette.darkPrimary
+                                swatchColor
                             }
 
                             ColourAccentSwatchItem(
                                 name = colorPalette.name,
                                 swatchColor = swatchColor,
+                                ringColor = ringColor,
+                                showHairlineBorder = isWhitePreset && settingsColors.isLight,
                                 cardBgColor = settingsColors.cardContainer,
                                 isSelected = isSelected,
                                 onClick = {
@@ -182,6 +191,8 @@ fun ColorPalettePicker(
 private fun ColourAccentSwatchItem(
     name: String,
     swatchColor: Color,
+    ringColor: Color = swatchColor,
+    showHairlineBorder: Boolean = swatchColor.luminance() > 0.90f,
     cardBgColor: Color,
     isSelected: Boolean,
     onClick: () -> Unit,
@@ -213,7 +224,7 @@ private fun ColourAccentSwatchItem(
             ),
         contentAlignment = Alignment.Center
     ) {
-        // Outer concentric selection ring in the exact swatch color
+        // Outer concentric selection ring in the exact swatch color (or dark ink for White in light theme)
         if (ringAlpha > 0.01f) {
             Box(
                 modifier = Modifier
@@ -221,7 +232,7 @@ private fun ColourAccentSwatchItem(
                     .graphicsLayer { alpha = ringAlpha }
                     .border(
                         width = 2.5.dp,
-                        color = swatchColor,
+                        color = ringColor,
                         shape = CircleShape
                     )
             )
@@ -240,6 +251,17 @@ private fun ColourAccentSwatchItem(
                     .size(innerSize)
                     .clip(CircleShape)
                     .background(swatchColor)
+                    .then(
+                        if (showHairlineBorder) {
+                            Modifier.border(
+                                width = 1.dp,
+                                color = Color.Black.copy(alpha = 0.18f),
+                                shape = CircleShape
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
             )
         }
     }

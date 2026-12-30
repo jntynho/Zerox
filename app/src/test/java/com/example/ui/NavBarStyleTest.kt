@@ -24,29 +24,29 @@ import org.robolectric.annotation.Config
 class NavBarStyleTest {
 
     @Test
-    fun navBarStyle_fromId_alwaysResolvesToMochyFrosted() {
-        assertEquals(NavBarStyle.MOCHY_FROSTED, NavBarStyle.fromId(null))
-        assertEquals(NavBarStyle.MOCHY_FROSTED, NavBarStyle.fromId(""))
-        assertEquals(NavBarStyle.MOCHY_FROSTED, NavBarStyle.fromId("UNKNOWN"))
-        assertEquals(NavBarStyle.MOCHY_FROSTED, NavBarStyle.fromId("liquid_glass"))
-        assertEquals(NavBarStyle.MOCHY_FROSTED, NavBarStyle.fromId("MOCHY_FROSTED"))
-        assertEquals(NavBarStyle.MOCHY_FROSTED, NavBarStyle.fromId("  mochy_frosted  "))
+    fun navBarStyle_fromId_alwaysResolvesLegacyAndUnknownToLiquidGlass() {
+        assertEquals(NavBarStyle.LIQUID_DROID, NavBarStyle.fromId(null))
+        assertEquals(NavBarStyle.LIQUID_DROID, NavBarStyle.fromId(""))
+        assertEquals(NavBarStyle.LIQUID_DROID, NavBarStyle.fromId("UNKNOWN"))
+        assertEquals(NavBarStyle.LIQUID_DROID, NavBarStyle.fromId("liquid_glass"))
+        assertEquals(NavBarStyle.LIQUID_DROID, NavBarStyle.fromId("MOCHY_FROSTED"))
+        assertEquals(NavBarStyle.LIQUID_DROID, NavBarStyle.fromId("LIQUID_DROID"))
     }
 
     @Test
-    fun cloudBackupCodec_andSafetyMerge_defaultToMochyAndCoerceLegacyValues() {
+    fun cloudBackupCodec_andSafetyMerge_defaultToLiquidGlassAndCoerceLegacyValues() {
         val defaultEncoded = CloudBackupCodec.encode(
             links = emptyList(),
             actors = emptyList(),
             studios = emptyList(),
             bookmarkedIds = emptySet(),
             savedCatalogScenes = emptyList(),
-            settings = SettingsEntity(navBarStyle = NavBarStyle.MOCHY_FROSTED.id),
+            settings = SettingsEntity(navBarStyle = NavBarStyle.LIQUID_DROID.id),
             compress = false
         )
         assertFalse(defaultEncoded.payload.contains("\"nbs\""))
         val defaultDecoded = CloudBackupCodec.decode(defaultEncoded.payload).getOrThrow()
-        assertEquals(NavBarStyle.MOCHY_FROSTED.id, defaultDecoded.settings!!.navBarStyle)
+        assertEquals(NavBarStyle.LIQUID_DROID.id, defaultDecoded.settings!!.navBarStyle)
 
         val legacyMerged = CloudSyncSafetyEngine.smartMergeBackup(
             local = DecodedBackupData(emptyList(), emptyList(), emptyList(), emptySet(), emptyList(), settings = SettingsEntity()),
@@ -56,11 +56,11 @@ class NavBarStyleTest {
                 emptyList(),
                 emptySet(),
                 emptyList(),
-                settings = SettingsEntity(navBarStyle = "LIQUID_GLASS")
+                settings = SettingsEntity(navBarStyle = "MOCHY_FROSTED")
             ),
             preferCloudSettingsWhenLocalUnchanged = true
         ).mergedData.settings!!
-        assertEquals(NavBarStyle.MOCHY_FROSTED.id, legacyMerged.navBarStyle)
+        assertEquals(NavBarStyle.LIQUID_DROID.id, legacyMerged.navBarStyle)
 
         val fallbackMerged = CloudSyncSafetyEngine.smartMergeBackup(
             local = DecodedBackupData(emptyList(), emptyList(), emptyList(), emptySet(), emptyList(), settings = SettingsEntity()),
@@ -74,11 +74,11 @@ class NavBarStyleTest {
             ),
             preferCloudSettingsWhenLocalUnchanged = true
         ).mergedData.settings!!
-        assertEquals(NavBarStyle.MOCHY_FROSTED.id, fallbackMerged.navBarStyle)
+        assertEquals(NavBarStyle.LIQUID_DROID.id, fallbackMerged.navBarStyle)
     }
 
     @Test
-    fun migration49To50_addsNavBarStyleAndCoercesLegacyDefaultToMochyFrosted() {
+    fun migration49To50_addsNavBarStyleAndResolvesToLiquidGlass() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val config = SupportSQLiteOpenHelper.Configuration.builder(context)
             .name(null)
@@ -98,7 +98,7 @@ class NavBarStyleTest {
             db.query("SELECT navBarStyle FROM app_settings WHERE id = 1").use { cursor ->
                 assertTrue(cursor.moveToFirst())
                 assertEquals("LIQUID_GLASS", cursor.getString(0))
-                assertEquals(NavBarStyle.MOCHY_FROSTED, NavBarStyle.fromId(cursor.getString(0)))
+                assertEquals(NavBarStyle.LIQUID_DROID, NavBarStyle.fromId(cursor.getString(0)))
             }
         } finally {
             db.close()

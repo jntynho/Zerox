@@ -29,12 +29,12 @@ val LocalVaultPalette = LocalGoonyPalette
 typealias VaultPalette = GoonyThemePalette
 val LocalFloridColors = compositionLocalOf<FloridColors> {
     FloridColorEngine.fromSeed(
-        seedColor = Color(0xFFF33333),
+        seedColor = Color(0xFFFFFFFF),
         isDark = true
     )
 }
 val LocalAccentColor = compositionLocalOf {
-    FloridColorEngine.fromSeed(Color(0xFFF33333), isDark = true).primary.base
+    FloridColorEngine.fromSeed(Color(0xFFFFFFFF), isDark = true).primary.base
 }
 val LocalBetaTestPrivacy = compositionLocalOf { false }
 val LocalShowHeaderIconCircles = compositionLocalOf { true }
@@ -47,7 +47,7 @@ fun Modifier.privacyImageBlur(enabled: Boolean, radius: Dp = 80.dp): Modifier {
     }
 }
 
-fun parseHexColor(hex: String, fallback: Color = Color(0xFFF33333)): Color {
+fun parseHexColor(hex: String, fallback: Color = Color(0xFFFFFFFF)): Color {
     return try {
         val clean = hex.removePrefix("#")
         val colorInt = clean.toLong(16)
@@ -79,10 +79,14 @@ fun GoonyTheme(
     remember(context) {
         ThemeTintPreferences.hydrate(context)
         com.example.ui.components.CardBadgeAccentPreferences.hydrate(context)
+        com.example.ui.components.glass.LiquidGlassAppearancePreferences.hydrate(context)
         true
     }
     val persistedTintStrength by ThemeTintPreferences.tintStrength.collectAsState()
     val accentCardStatusBadges by com.example.ui.components.CardBadgeAccentPreferences.useAccent.collectAsState()
+    val liquidGlassCardEdge by com.example.ui.components.glass.LiquidGlassAppearancePreferences.cardEdgeEnabled.collectAsState()
+    val liquidGlassHeaderCircles by com.example.ui.components.glass.LiquidGlassAppearancePreferences.headerCirclesEnabled.collectAsState()
+    val liquidGlassHeaderCirclesDiffusion by com.example.ui.components.glass.LiquidGlassAppearancePreferences.headerCirclesDiffusion.collectAsState()
     val effectiveTintStrength = tintStrengthOverride ?: persistedTintStrength
 
     val systemIsDark = isSystemInDarkTheme()
@@ -326,6 +330,9 @@ fun GoonyTheme(
         LocalBetaTestPrivacy provides betaTestPrivacy,
         LocalShowHeaderIconCircles provides showHeaderIconCircles,
         com.example.ui.components.LocalAccentCardStatusBadges provides accentCardStatusBadges,
+        com.example.ui.components.glass.LocalLiquidGlassCardEdge provides liquidGlassCardEdge,
+        com.example.ui.components.glass.LocalLiquidGlassHeaderCircles provides liquidGlassHeaderCircles,
+        com.example.ui.components.glass.LocalLiquidGlassHeaderCirclesDiffusion provides liquidGlassHeaderCirclesDiffusion,
         com.example.ui.theme.icons.LocalAppIconStyle provides resolvedIconStyle,
         androidx.compose.foundation.LocalOverscrollConfiguration provides null
     ) {

@@ -30,8 +30,9 @@ import com.example.network.SexMexScraper
 import com.example.network.StashPerformer
 import com.example.network.StashScene
 import com.example.ui.components.LocalScreenTransitionSettledState
+import com.example.ui.components.glass.LiquidDroidNavigationBar
 import com.example.ui.components.glass.LiquidGlassNavItem
-import com.example.ui.components.glass.MochyNavigationBar
+import com.example.ui.components.glass.rememberLiquidDroidScrollState
 import com.example.ui.screens.CompactCatalogLinkCard
 import com.example.ui.screens.CompactCatalogLinkCardSkeleton
 import com.example.ui.screens.LandscapeLogoOverlayState
@@ -168,15 +169,16 @@ class AppEnhancementsVerificationTest {
     }
 
     @Test
-    fun mochyNavigationBar_selectsAndReselectsSmoothly() {
+    fun liquidGlassNavigationBar_selectsAndReselectsSmoothly() {
         var selectedId by mutableStateOf("home")
         var selectedItem: LiquidGlassNavItem? = null
         var reselectedItem: LiquidGlassNavItem? = null
 
         composeTestRule.setContent {
             GVJVaultTheme {
-                MochyNavigationBar(
+                LiquidDroidNavigationBar(
                     selectedId = selectedId,
+                    scrollState = rememberLiquidDroidScrollState(),
                     onItemSelected = { item ->
                         selectedItem = item
                         selectedId = item.id
@@ -189,11 +191,11 @@ class AppEnhancementsVerificationTest {
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("nav_item_home").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("liquid_nav_tab_home").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
         assertEquals("home", reselectedItem?.id)
 
-        composeTestRule.onNodeWithTag("nav_item_settings").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("liquid_nav_tab_settings").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
         assertEquals("settings", selectedItem?.id)
         assertEquals("settings", selectedId)

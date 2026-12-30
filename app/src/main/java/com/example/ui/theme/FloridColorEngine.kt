@@ -503,7 +503,11 @@ object FloridColorEngine {
 
         val containerSatScale = hueContainerSatFactor(seedHsl.h)
 
-        val primaryColor = if (isDark) {
+        val isWhiteSeed = seedHsl.s < 0.02f && seedHsl.l > 0.94f
+
+        val primaryColor = if (isWhiteSeed) {
+            if (isDark) Color(0xFFFFFFFF) else Color(0xFF18181B)
+        } else if (isDark) {
             FloridHsl(
                 h = seedHsl.h,
                 s = huePrimaryDarkSat(seedHsl.h, seedHsl.s),
@@ -514,7 +518,9 @@ object FloridColorEngine {
             seedHsl.copy(l = lightL).toColor()
         }
 
-        val secondaryColor = if (isDark) {
+        val secondaryColor = if (isWhiteSeed) {
+            if (isDark) Color(0xFFD4D4D8) else Color(0xFF3F3F46)
+        } else if (isDark) {
             FloridHsl(
                 h = seedHsl.h,
                 s = (seedHsl.s * 0.42f).coerceIn(0f, 0.45f),
@@ -528,7 +534,9 @@ object FloridColorEngine {
             ).toColor()
         }
 
-        val tertiaryColor = if (isDark) {
+        val tertiaryColor = if (isWhiteSeed) {
+            if (isDark) Color(0xFFA1A1AA) else Color(0xFF52525B)
+        } else if (isDark) {
             FloridHsl(
                 h = (seedHsl.h + 60f) % 360f,
                 s = (seedHsl.s * 0.72f).coerceIn(0f, 0.75f),

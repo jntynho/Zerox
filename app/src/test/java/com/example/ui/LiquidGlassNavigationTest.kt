@@ -3,17 +3,17 @@ package com.example.ui
 import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.click
 import androidx.test.core.app.ApplicationProvider
+import com.example.ui.components.glass.LiquidDroidNavigationBar
 import com.example.ui.components.glass.LiquidGlassNavItem
-import com.example.ui.components.glass.MochyNavigationBar
+import com.example.ui.components.glass.rememberLiquidDroidScrollState
 import com.example.ui.screens.MainAppShell
 import com.example.ui.theme.GVJVaultTheme
 import org.junit.Assert.assertEquals
@@ -49,8 +49,9 @@ class LiquidGlassNavigationTest {
 
         composeTestRule.setContent {
             GVJVaultTheme {
-                MochyNavigationBar(
+                LiquidDroidNavigationBar(
                     selectedId = selectedId,
+                    scrollState = rememberLiquidDroidScrollState(),
                     onItemSelected = { item ->
                         selectedItem = item
                         selectedId = item.id
@@ -63,24 +64,24 @@ class LiquidGlassNavigationTest {
         }
         composeTestRule.waitForIdle()
 
-        // Click on Home item
-        composeTestRule.onNodeWithTag("nav_item_home").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("liquid_nav_tab_home").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
 
-        println("TEST RESULT: reselectedItem=${reselectedItem?.id}, selectedItem=${selectedItem?.id}")
         assertTrue("reselectedItem should be home when home is clicked while active", reselectedItem?.id == "home")
+        assertEquals(null, selectedItem)
     }
 
     @Test
     fun testClickingHomeWhenActorsIsSelectedTriggersSelected() {
-        var selectedId by mutableStateOf("actor")
+        var selectedId by mutableStateOf("actor_studio")
         var selectedItem: LiquidGlassNavItem? = null
         var reselectedItem: LiquidGlassNavItem? = null
 
         composeTestRule.setContent {
             GVJVaultTheme {
-                MochyNavigationBar(
+                LiquidDroidNavigationBar(
                     selectedId = selectedId,
+                    scrollState = rememberLiquidDroidScrollState(),
                     onItemSelected = { item ->
                         selectedItem = item
                         selectedId = item.id
@@ -93,12 +94,11 @@ class LiquidGlassNavigationTest {
         }
         composeTestRule.waitForIdle()
 
-        // Click on Home item
-        composeTestRule.onNodeWithTag("nav_item_home").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("liquid_nav_tab_home").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
 
-        println("TEST RESULT: selectedItem=${selectedItem?.id}")
         assertEquals("home", selectedItem?.id)
+        assertEquals(null, reselectedItem)
     }
 
     @Test
@@ -110,22 +110,18 @@ class LiquidGlassNavigationTest {
         }
         composeTestRule.waitForIdle()
 
-        // Initially on Home screen
         assertEquals(ScreenState.Home, viewModel.screenState.value)
 
-        // 1. Touch-click on Actors tab
-        composeTestRule.onNodeWithTag("nav_item_actor_studio").assertIsDisplayed().performTouchInput { click() }
+        composeTestRule.onNodeWithTag("liquid_nav_tab_actor_studio").assertIsDisplayed().performTouchInput { click() }
         composeTestRule.waitForIdle()
         assertEquals(ScreenState.ActorStudio, viewModel.screenState.value)
         assertEquals(ActorStudioTab.ACTORS, viewModel.actorStudioActiveTab.value)
 
-        // 2. Touch-click on Home tab from Actors
-        composeTestRule.onNodeWithTag("nav_item_home").assertIsDisplayed().performTouchInput { click() }
+        composeTestRule.onNodeWithTag("liquid_nav_tab_home").assertIsDisplayed().performTouchInput { click() }
         composeTestRule.waitForIdle()
         assertEquals(ScreenState.Home, viewModel.screenState.value)
 
-        // 3. Touch-click on Home tab while ALREADY ON HOME
-        composeTestRule.onNodeWithTag("nav_item_home").assertIsDisplayed().performTouchInput { click() }
+        composeTestRule.onNodeWithTag("liquid_nav_tab_home").assertIsDisplayed().performTouchInput { click() }
         composeTestRule.waitForIdle()
         assertEquals(ScreenState.Home, viewModel.screenState.value)
     }
@@ -141,7 +137,7 @@ class LiquidGlassNavigationTest {
         composeTestRule.waitForIdle()
         assertEquals(ScreenState.Home, viewModel.screenState.value)
 
-        composeTestRule.onNodeWithTag("nav_item_onlyhaven").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("liquid_nav_tab_onlyhaven").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
         assertEquals(ScreenState.Onlyhaven, viewModel.screenState.value)
     }

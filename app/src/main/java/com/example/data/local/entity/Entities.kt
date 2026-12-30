@@ -93,7 +93,7 @@ data class StudioEntity(
 data class SettingsEntity(
     @PrimaryKey val id: Int = 1,
     val currentTheme: String = "Dark",
-    val accentColorHex: String = "florid_red", // Florid Red (#F33333) default
+    val accentColorHex: String = "white", // White (#FFFFFF) default
     val torboxApiKey: String = "",
     val realDebridApiKey: String = TestDefaults.RD_KEY,
     val stashDbApiKey: String = TestDefaults.STASHDB_KEY,
@@ -122,7 +122,7 @@ data class SettingsEntity(
     val navBarBlurDp: Int = 24,
     val navBarActiveTabBlurDp: Int = 16,
     val navBarActiveTabIntensity: Float = 0.6f,
-    val navBarStyle: String = NavBarStyle.MOCHY_FROSTED.id,
+    val navBarStyle: String = NavBarStyle.LIQUID_DROID.id,
     val isPasscodeEnabled: Boolean = false,
     val passcodeHash: String = "",
     val catalogOrder: List<String> = emptyList(),
@@ -160,15 +160,13 @@ data class SettingsEntity(
 )
 
 enum class NavBarStyle(val id: String, val label: String) {
-    MOCHY_FROSTED("MOCHY_FROSTED", "Mochy Frosted"),
     LIQUID_DROID("LIQUID_DROID", "Liquid Glass"),
     RADIAL_ARC("RADIAL_ARC", "Radial Arc");
 
     companion object {
         fun fromId(raw: String?): NavBarStyle = when {
             raw.equals(RADIAL_ARC.id, ignoreCase = true) -> RADIAL_ARC
-            raw.equals(LIQUID_DROID.id, ignoreCase = true) -> LIQUID_DROID
-            else -> MOCHY_FROSTED
+            else -> LIQUID_DROID
         }
     }
 }

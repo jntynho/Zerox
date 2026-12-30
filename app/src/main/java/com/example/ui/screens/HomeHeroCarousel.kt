@@ -1021,6 +1021,39 @@ private fun HeroSlidePage(
                         config = logoConfig
                     )
                 }
+
+                if (landscapeLogoState.showCatalogNewBadge) {
+                    val todayDateKey = remember { com.example.data.util.SceneReleasePolicy.currentLocalDateKey() }
+                    val isNewRecentScene = remember(scene.id, scene.date, todayDateKey) {
+                        com.example.data.util.SceneReleasePolicy.isRecentNewScene(
+                            scene = scene,
+                            maxAgeDays = 3,
+                            todayDateKey = todayDateKey
+                        )
+                    }
+                    if (isNewRecentScene) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(14.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xFFE53935))
+                                .padding(horizontal = 7.dp, vertical = 2.5.dp)
+                                .testTag("hero_cover_new_badge_${scene.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = stringResource(R.string.catalog_card_new_badge),
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.4.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
             }
         }
     }

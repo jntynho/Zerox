@@ -12,8 +12,11 @@
     <string name="settings_logo_on_details_subtitle">Show the studio logo on the Scene Details cover when Logo on Landscape is enabled</string>
     <string name="settings_scene_duration_badge_title">Scene Duration</string>
     <string name="settings_scene_duration_badge_subtitle">Capture and show scene duration beside the title on cards for StashDB, JAVStash, PornHub, and xHamster only</string>
-    <string name="settings_catalog_new_badge_title">NEW Badge on Catalogues</string>
+    <string name="settings_catalog_new_badge_title">New Badge</string>
     <string name="catalog_card_new_badge">NEW</string>
+    <string name="settings_liquid_glass_card_edges_title">Liquid Glass Card Edges</string>
+    <string name="settings_liquid_glass_header_circles_title">Liquid Glass Circles</string>
+    <string name="settings_liquid_glass_diffusion_title">Diffusion</string>
     <string name="studio_logo_shadow_color_label">Shadow Color</string>
     <string name="icon_style_outline">Outline</string>
     <string name="icon_style_broken">Broken</string>
@@ -178,9 +181,6 @@
     <string name="hero_mode_slide_content_description">Featured scene: %1$s</string>
     <string name="hero_mode_page_indicator_description">Slide %1$d of %2$d</string>
     <string name="nav_bar_style_section">Navigation Bar Style</string>
-    <string name="nav_bar_style_mochy_title">Mochy Frosted</string>
-    <string name="nav_bar_style_mochy_subtitle">Ported frosted pill bar with icon-only tabs, drag lens, and 3D press tilt</string>
-    <string name="nav_bar_style_mochy_fixed_note">Uses the exact Mochy-Music frosted pill bar layout, grain tint, hairline border, and stretch-pill physics.</string>
     <string name="settings_scene_details_dominant_color_title">Adaptive Color</string>
     <string name="settings_scene_details_dominant_color_subtitle">Use a color extracted from the scene cover or studio logo for Scene Details and its top header</string>
     <string name="settings_scene_details_stage_cards_title">Stage Cards</string>

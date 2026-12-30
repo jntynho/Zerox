@@ -19,13 +19,45 @@ enum class ReleaseStatus {
  */
 object SceneReleasePolicy {
 
-    private val extraDisplayFormats = listOf(
+    private const val INVALID_DATE_KEY = -1
+
+    private val extraDisplayPatterns = arrayOf(
         "MMM d, yyyy",
         "MMMM d, yyyy",
         "d MMM yyyy",
         "d MMMM yyyy",
-        "yyyy/MM/dd"
+        "MMM d yyyy",
+        "MMMM d yyyy",
+        "yyyy/MM/dd",
+        "yyyy.MM.dd",
+        "dd-MM-yyyy"
     )
+
+    private val threadLocalDisplayFormatters = object : ThreadLocal<Array<SimpleDateFormat>>() {
+        override fun initialValue(): Array<SimpleDateFormat> {
+            val utc = TimeZone.getTimeZone("UTC")
+            return Array(extraDisplayPatterns.size) { i ->
+                SimpleDateFormat(extraDisplayPatterns[i], Locale.US).apply {
+                    timeZone = utc
+                    isLenient = false
+                }
+            }
+        }
+    }
+
+    private val exactDayCache = object : LinkedHashMap<String, Int>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean {
+            return size > 2048
+        }
+    }
+
+    private val ordinalSuffixRegex = Regex("""(\d+)(st|nd|rd|th)\b""", RegexOption.IGNORE_CASE)
+    private val relativeAgoRegex = Regex(
+        """\b(\d+)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks|mo|mon|month|months|y|yr|yrs|year|years)\s+ago\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val slashDateRegex = Regex("""^(\d{1,2})[/.](\d{1,2})[/.](\d{4})$""")
+    private val pureDurationRegex = Regex("""^\d{1,2}:\d{2}(?::\d{2})?$""")
 
     fun currentLocalDateKey(
         timeZone: TimeZone = TimeZone.getDefault(),
@@ -39,21 +71,162 @@ object SceneReleasePolicy {
             cal.get(Calendar.DAY_OF_MONTH)
     }
 
-    fun parseDateKey(dateStr: String?): Int? {
-        val clean = dateStr?.trim().orEmpty()
-        if (clean.isEmpty() || clean.equals("null", ignoreCase = true)) return null
+    private fun millisToLocalDateKey(millis: Long, timeZone: TimeZone = TimeZone.getDefault()): Int {
+        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = millis }
+        return cal.get(Calendar.YEAR) * 10_000 +
+            (cal.get(Calendar.MONTH) + 1) * 100 +
+            cal.get(Calendar.DAY_OF_MONTH)
+    }
 
-        // Fast-path ISO yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss...
+    /**
+     * Parses relative expressions ("today", "yesterday", "2 days ago", "3h ago", "added 1 day ago", "last week")
+     * against [nowMillis] in local timezone. Never cached by string so values stay accurate across midnight.
+     */
+    private fun parseRelativeDateKey(
+        clean: String,
+        nowMillis: Long,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): Int? {
+        val lower = clean.lowercase(Locale.US)
+        if (lower == "today" || lower == "just now" || lower.contains("today") || lower.contains("just now")) {
+            return millisToLocalDateKey(nowMillis, timeZone)
+        }
+        if (lower == "yesterday" || lower.contains("yesterday")) {
+            return shiftDateKeyDays(millisToLocalDateKey(nowMillis, timeZone), -1)
+        }
+        if (lower == "last week" || lower.contains("last week")) {
+            return shiftDateKeyDays(millisToLocalDateKey(nowMillis, timeZone), -7)
+        }
+        val rel = relativeAgoRegex.find(lower)
+        if (rel != null) {
+            val amount = rel.groupValues[1].toLongOrNull() ?: return null
+            val unit = rel.groupValues[2]
+            val daysAgo = when (unit) {
+                "s", "sec", "secs", "second", "seconds",
+                "m", "min", "mins", "minute", "minutes",
+                "h", "hr", "hrs", "hour", "hours" -> {
+                    val unitMs = when {
+                        unit.startsWith("s") -> 1_000L
+                        unit.startsWith("m") -> 60_000L
+                        else -> 3_600_000L
+                    }
+                    return millisToLocalDateKey(nowMillis - amount * unitMs, timeZone)
+                }
+                "d", "day", "days" -> amount
+                "w", "wk", "wks", "week", "weeks" -> amount * 7L
+                "mo", "mon", "month", "months" -> amount * 30L
+                "y", "yr", "yrs", "year", "years" -> amount * 365L
+                else -> return null
+            }
+            return shiftDateKeyDays(millisToLocalDateKey(nowMillis, timeZone), -daysAgo.coerceAtMost(36500L).toInt())
+        }
+        return null
+    }
+
+    /**
+     * Parses a date string strictly requiring day-level precision (rejects month-only `yyyy-MM` and
+     * year-only `yyyy` strings so missing day precision never falsely triggers the NEW badge).
+     */
+    fun parseExactDayDateKey(
+        dateStr: String?,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Int? {
+        val clean = dateStr?.trim().orEmpty()
+        if (clean.isEmpty() || clean.equals("null", ignoreCase = true) || pureDurationRegex.matches(clean)) {
+            return null
+        }
+
+        // Relative expressions are evaluated dynamically against nowMillis (never cached statically).
+        val relative = parseRelativeDateKey(clean, nowMillis)
+        if (relative != null) return relative
+
+        // Cached absolute/exact-day path
+        synchronized(exactDayCache) {
+            val cached = exactDayCache[clean]
+            if (cached != null) return if (cached == INVALID_DATE_KEY) null else cached
+        }
+
+        val resolved = parseExactDayAbsoluteDateKey(clean)
+        synchronized(exactDayCache) {
+            exactDayCache[clean] = resolved ?: INVALID_DATE_KEY
+        }
+        return resolved
+    }
+
+    private fun parseExactDayAbsoluteDateKey(clean: String): Int? {
+        // Reject year-only (yyyy) and month-only (yyyy-MM)
+        if (clean.length == 4 && clean.all { it.isDigit() }) return null
+        if (clean.length == 7 && clean[4] == '-') return null
+
+        // Fast-path ISO yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss... or yyyy-MM-dd HH:mm:ss
         if (clean.length >= 10 && clean[4] == '-' && clean[7] == '-') {
             val y = clean.substring(0, 4).toIntOrNull()
             val m = clean.substring(5, 7).toIntOrNull()
             val d = clean.substring(8, 10).toIntOrNull()
-            if (y != null && m in 1..12 && d in 1..31) {
+            if (y != null && y in 1900..2100 && m in 1..12 && d in 1..31) {
                 return y * 10_000 + m!! * 100 + d!!
             }
         }
 
-        // yyyy-MM -> treat as 1st of month
+        // Numeric unix epoch (seconds or milliseconds)
+        if (clean.length in 10..13 && clean.all { it.isDigit() }) {
+            val num = clean.toLongOrNull()
+            if (num != null && num > 100_000_000L) {
+                val epochMs = if (clean.length <= 10) num * 1000L else num
+                return millisToLocalDateKey(epochMs)
+            }
+        }
+
+        // Slash/dot dd/MM/yyyy or MM/dd/yyyy (only accept unambiguous or US default MM/dd/yyyy)
+        val slashMatch = slashDateRegex.matchEntire(clean)
+        if (slashMatch != null) {
+            val p1 = slashMatch.groupValues[1].toIntOrNull()
+            val p2 = slashMatch.groupValues[2].toIntOrNull()
+            val y = slashMatch.groupValues[3].toIntOrNull()
+            if (p1 != null && p2 != null && y != null && y in 1900..2100) {
+                val (m, d) = when {
+                    p1 > 12 && p2 in 1..12 -> p2 to p1
+                    p2 > 12 && p1 in 1..12 -> p1 to p2
+                    p1 in 1..12 && p2 in 1..31 -> p1 to p2
+                    else -> return null
+                }
+                if (m in 1..12 && d in 1..31) return y * 10_000 + m * 100 + d
+            }
+        }
+
+        // Human display formats (with optional ordinal suffix like "Dec 29th, 2026")
+        val normalized = if (ordinalSuffixRegex.containsMatchIn(clean)) {
+            ordinalSuffixRegex.replace(clean, "$1")
+        } else {
+            clean
+        }
+        val utcTz = TimeZone.getTimeZone("UTC")
+        val formatters = threadLocalDisplayFormatters.get()
+        if (formatters != null) {
+            for (sdf in formatters) {
+                try {
+                    val parsed = sdf.parse(normalized)
+                    if (parsed != null) {
+                        val cal = Calendar.getInstance(utcTz).apply { timeInMillis = parsed.time }
+                        return cal.get(Calendar.YEAR) * 10_000 +
+                            (cal.get(Calendar.MONTH) + 1) * 100 +
+                            cal.get(Calendar.DAY_OF_MONTH)
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        return null
+    }
+
+    fun parseDateKey(dateStr: String?): Int? {
+        val clean = dateStr?.trim().orEmpty()
+        if (clean.isEmpty() || clean.equals("null", ignoreCase = true)) return null
+
+        val exact = parseExactDayDateKey(clean)
+        if (exact != null) return exact
+
+        // yyyy-MM -> treat as 1st of month (for sorting/upcoming classification)
         if (clean.length == 7 && clean[4] == '-') {
             val y = clean.substring(0, 4).toIntOrNull()
             val m = clean.substring(5, 7).toIntOrNull()
@@ -77,23 +250,6 @@ object SceneReleasePolicy {
             return cal.get(Calendar.YEAR) * 10_000 +
                 (cal.get(Calendar.MONTH) + 1) * 100 +
                 cal.get(Calendar.DAY_OF_MONTH)
-        }
-
-        for (fmt in extraDisplayFormats) {
-            try {
-                val sdf = SimpleDateFormat(fmt, Locale.US).apply {
-                    timeZone = utcTz
-                    isLenient = false
-                }
-                val parsed = sdf.parse(clean)
-                if (parsed != null) {
-                    val cal = Calendar.getInstance(utcTz).apply { timeInMillis = parsed.time }
-                    return cal.get(Calendar.YEAR) * 10_000 +
-                        (cal.get(Calendar.MONTH) + 1) * 100 +
-                        cal.get(Calendar.DAY_OF_MONTH)
-                }
-            } catch (_: Exception) {
-            }
         }
         return null
     }
@@ -119,7 +275,7 @@ object SceneReleasePolicy {
     }
 
     /**
-     * Returns true when a scene's release date is today or within [maxAgeDays] days ago
+     * Returns true when a scene's exact-day release date is today or within [maxAgeDays] days ago
      * (inclusive) and is NOT an upcoming future release.
      */
     fun isRecentNewScene(
@@ -133,7 +289,7 @@ object SceneReleasePolicy {
         maxAgeDays: Int = 3,
         todayDateKey: Int = currentLocalDateKey()
     ): Boolean {
-        val dateKey = parseDateKey(dateStr) ?: return false
+        val dateKey = parseExactDayDateKey(dateStr) ?: return false
         if (dateKey > todayDateKey) return false
         val ageDays = ((dateKeyToUtcMillis(todayDateKey) - dateKeyToUtcMillis(dateKey)) / 86_400_000L)
         return ageDays in 0L..maxAgeDays.toLong().coerceAtLeast(0L)
