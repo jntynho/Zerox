@@ -449,18 +449,11 @@ fun SettingsScreen(
                                         AppMotion.updateDurationMs(clamped)
                                         viewModel.updateSettings { it.copy(animationDurationMs = clamped) }
                                     },
-                                    navBarDiffusion = currentSettings.navBarActiveTabIntensity,
-                                    onNavBarDiffusionChange = { next ->
-                                        viewModel.updateSettings { it.copy(navBarActiveTabIntensity = next.coerceIn(0f, 1f)) }
-                                    },
-                                    navBarReducedTransparency = currentSettings.navBarActiveTabBlurDp == 1,
-                                    onNavBarReducedTransparencyChange = { enabled ->
-                                        viewModel.updateSettings { it.copy(navBarActiveTabBlurDp = if (enabled) 1 else 16) }
-                                    },
                                     heroModeEnabled = currentSettings.heroModeEnabled,
                                     heroCatalogCount = heroCatalogCount,
                                     onOpenHeroMode = { navigateToSection(SettingsSection.HERO_MODE) },
                                     onOpenSceneDetails = { navigateToSection(SettingsSection.DISPLAY_SCENE_DETAILS) },
+                                    onOpenLiquidGlass = { navigateToSection(SettingsSection.DISPLAY_LIQUID_GLASS) },
                                     onPreferenceChanged = { viewModel.notifyPreferencesChanged() },
                                     modifier = contentModifier
                                 )
@@ -492,6 +485,29 @@ fun SettingsScreen(
                                     onHighQualityJavPhotosetChange = { next ->
                                         viewModel.updateSettings { it.copy(highQualityJavPhotoset = next) }
                                     },
+                                    onPreferenceChanged = { viewModel.notifyPreferencesChanged() },
+                                    modifier = contentModifier
+                                )
+                            }
+                        }
+                        SettingsSection.DISPLAY_LIQUID_GLASS -> {
+                            SettingsScrollableContainer(
+                                scrollKey = "settings_scroll_${section.name}",
+                                viewModel = viewModel,
+                                isReady = isPageSettled,
+                                contentTopPadding = contentTopPadding,
+                                contentBottomPadding = subSectionBottomPadding
+                            ) { contentModifier ->
+                                SettingsDisplayLiquidGlassPage(
+                                    navBarDiffusion = currentSettings.navBarActiveTabIntensity,
+                                    onNavBarDiffusionChange = { next ->
+                                        viewModel.updateSettings { it.copy(navBarActiveTabIntensity = next.coerceIn(0f, 1f)) }
+                                    },
+                                    navBarReducedTransparency = currentSettings.navBarActiveTabBlurDp == 1,
+                                    onNavBarReducedTransparencyChange = { enabled ->
+                                        viewModel.updateSettings { it.copy(navBarActiveTabBlurDp = if (enabled) 1 else 16) }
+                                    },
+                                    showHeaderIconCircles = currentSettings.showHeaderIconCircles,
                                     onPreferenceChanged = { viewModel.notifyPreferencesChanged() },
                                     modifier = contentModifier
                                 )

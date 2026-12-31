@@ -141,6 +141,7 @@ fun PlayerControlsOverlay(
     qualities: List<StreamQuality> = emptyList(),
     selectedQualityIndex: Int = 0,
     onSelectQuality: ((Int) -> Unit)? = null,
+    showAllQualities: Boolean = false,
     subtitles: List<com.example.network.SubtitleTrack> = emptyList(),
     selectedSubtitleIndex: Int = -1,
     onSelectSubtitle: ((Int) -> Unit)? = null,
@@ -204,24 +205,30 @@ fun PlayerControlsOverlay(
         }
     }
 
-    val cleanQualities = remember(qualities, selectedQualityIndex) {
+    val cleanQualities = remember(qualities, selectedQualityIndex, showAllQualities) {
         val rawList = if (qualities.isNotEmpty()) qualities else listOf(StreamQuality(quality = "1080p", url = ""))
-        val validPairs = rawList.mapIndexedNotNull { idx, q ->
-            val label = resolveAllowedQualityLabel(q.quality, q.url)
-            if (label != null) idx to label else null
-        }.ifEmpty {
-            val fallbackIdx = selectedQualityIndex.coerceIn(0, rawList.lastIndex)
-            listOf(fallbackIdx to "720p")
-        }
-
-        validPairs
-            .groupBy { it.second }
-            .map { (label, group) ->
-                val chosenIdx = group.firstOrNull { it.first == selectedQualityIndex }?.first
-                    ?: group.first().first
-                chosenIdx to label
+        if (showAllQualities) {
+            rawList.mapIndexed { idx, q ->
+                idx to q.quality.trim().ifBlank { "Stream ${idx + 1}" }
             }
-            .sortedByDescending { qualityTierRank(it.second) }
+        } else {
+            val validPairs = rawList.mapIndexedNotNull { idx, q ->
+                val label = resolveAllowedQualityLabel(q.quality, q.url)
+                if (label != null) idx to label else null
+            }.ifEmpty {
+                val fallbackIdx = selectedQualityIndex.coerceIn(0, rawList.lastIndex)
+                listOf(fallbackIdx to "720p")
+            }
+
+            validPairs
+                .groupBy { it.second }
+                .map { (label, group) ->
+                    val chosenIdx = group.firstOrNull { it.first == selectedQualityIndex }?.first
+                        ?: group.first().first
+                    chosenIdx to label
+                }
+                .sortedByDescending { qualityTierRank(it.second) }
+        }
     }
 
     AnimatedVisibility(
@@ -432,38 +439,7 @@ fun PlayerControlsOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (isLiveStream) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = Color(0xFFD32F2F).copy(alpha = 0.92f),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable(enabled = onJumpToLive != null) {
-                                        onJumpToLive?.invoke()
-                                    }
-                                    .testTag("player_live_edge_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White)
-                                    )
-                                    Text(
-                                        text = "LIVE",
-                                        color = Color.White,
-                                        fontSize = if (isFullscreen) 11.5.sp else 10.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        letterSpacing = 0.5.sp
-                                    )
-                                }
-                            }
-                        } else {
+                        if (!isLiveStream) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     text = formatPlayerDuration(currentPos),
@@ -821,7 +797,15 @@ fun PlayerControlsOverlay(
 
                                             // Quality Options List
                                             Column(
-                                                modifier = Modifier.fillMaxWidth(),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .then(
+                                                        if (showAllQualities) {
+                                                            Modifier
+                                                                .heightIn(max = if (isFullscreen) 320.dp else 156.dp)
+                                                                .verticalScroll(rememberScrollState())
+                                                        } else Modifier
+                                                    ),
                                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 cleanQualities.forEach { (originalIdx, label) ->

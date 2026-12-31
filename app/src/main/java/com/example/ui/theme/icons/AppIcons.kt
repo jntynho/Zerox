@@ -143,7 +143,8 @@ enum class AppIconRole {
     CORNER_BOTTOM_RIGHT,
     EKENTAI,
     ONLYHAVEN,
-    FIRE
+    FIRE,
+    DICE
 }
 
 object AppIcons {
@@ -745,6 +746,11 @@ object AppIcons {
                 AppIconStyle.OUTLINE -> FireOutlineIcon
                 AppIconStyle.BROKEN -> FireBrokenIcon
                 AppIconStyle.SOLID -> FireSolidIcon
+            }
+            AppIconRole.DICE -> when (effectiveStyle) {
+                AppIconStyle.OUTLINE -> DiceOutlineIcon
+                AppIconStyle.BROKEN -> DiceBrokenIcon
+                AppIconStyle.SOLID -> DiceSolidIcon
             }
         }
     }
@@ -2619,4 +2625,114 @@ private val CloudServiceSolidIcon: ImageVector by lazy {
         }
     }.build()
 }
+
+private fun androidx.compose.ui.graphics.vector.PathBuilder.addCirclePip(cx: Float, cy: Float, r: Float) {
+    moveTo(cx + r, cy)
+    curveTo(cx + r, cy + r * 0.552f, cx + r * 0.552f, cy + r, cx, cy + r)
+    curveTo(cx - r * 0.552f, cy + r, cx - r, cy + r * 0.552f, cx - r, cy)
+    curveTo(cx - r, cy - r * 0.552f, cx - r * 0.552f, cy - r, cx, cy - r)
+    curveTo(cx + r * 0.552f, cy - r, cx + r, cy - r * 0.552f, cx + r, cy)
+    close()
+}
+
+private val DiceOutlineIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "DiceOutline",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.7f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(7.5f, 3.5f)
+            horizontalLineTo(16.5f)
+            quadTo(20.5f, 3.5f, 20.5f, 7.5f)
+            verticalLineTo(16.5f)
+            quadTo(20.5f, 20.5f, 16.5f, 20.5f)
+            horizontalLineTo(7.5f)
+            quadTo(3.5f, 20.5f, 3.5f, 16.5f)
+            verticalLineTo(7.5f)
+            quadTo(3.5f, 3.5f, 7.5f, 3.5f)
+            close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            addCirclePip(8.5f, 8.5f, 1.25f)
+            addCirclePip(15.5f, 8.5f, 1.25f)
+            addCirclePip(12f, 12f, 1.25f)
+            addCirclePip(8.5f, 15.5f, 1.25f)
+            addCirclePip(15.5f, 15.5f, 1.25f)
+        }
+    }.build()
+}
+
+private val DiceBrokenIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "DiceBroken",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.7f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(3.5f, 12.2f)
+            verticalLineTo(7.5f)
+            quadTo(3.5f, 3.5f, 7.5f, 3.5f)
+            horizontalLineTo(16.5f)
+            quadTo(20.5f, 3.5f, 20.5f, 7.5f)
+            verticalLineTo(16.5f)
+            quadTo(20.5f, 20.5f, 16.5f, 20.5f)
+            horizontalLineTo(7.5f)
+            quadTo(3.5f, 20.5f, 3.5f, 16.5f)
+        }
+        path(fill = SolidColor(Color.Black)) {
+            addCirclePip(8.5f, 8.5f, 1.25f)
+            addCirclePip(15.5f, 8.5f, 1.25f)
+            addCirclePip(12f, 12f, 1.25f)
+            addCirclePip(8.5f, 15.5f, 1.25f)
+            addCirclePip(15.5f, 15.5f, 1.25f)
+        }
+    }.build()
+}
+
+private val DiceSolidIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "DiceSolid",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            fill = SolidColor(Color.Black),
+            pathFillType = PathFillType.EvenOdd
+        ) {
+            moveTo(7.5f, 2.75f)
+            horizontalLineTo(16.5f)
+            quadTo(21.25f, 2.75f, 21.25f, 7.5f)
+            verticalLineTo(16.5f)
+            quadTo(21.25f, 21.25f, 16.5f, 21.25f)
+            horizontalLineTo(7.5f)
+            quadTo(2.75f, 21.25f, 2.75f, 16.5f)
+            verticalLineTo(7.5f)
+            quadTo(2.75f, 2.75f, 7.5f, 2.75f)
+            close()
+            addCirclePip(8.4f, 8.4f, 1.35f)
+            addCirclePip(15.6f, 8.4f, 1.35f)
+            addCirclePip(12f, 12f, 1.35f)
+            addCirclePip(8.4f, 15.6f, 1.35f)
+            addCirclePip(15.6f, 15.6f, 1.35f)
+        }
+    }.build()
+}
+
 

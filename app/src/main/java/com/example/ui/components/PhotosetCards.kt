@@ -235,6 +235,8 @@ fun PhotosetEditorialCard(
     }
 
     val useLiquidGlassCardEdge = com.example.ui.components.glass.LocalLiquidGlassCardEdge.current
+    val liquidGlassCardEdgeIntensity = com.example.ui.components.glass.LocalLiquidGlassCardEdgeIntensity.current
+    val isDarkCardSurface = if (useStageStyle) !stageIsLight else !isAppLightTheme()
     val cardShape = PhotosetCardShape
 
     Box(
@@ -242,21 +244,22 @@ fun PhotosetEditorialCard(
             .clip(cardShape)
             .background(if (useStageStyle) Color.Black.copy(alpha = 0.28f) else palette.cardBg)
             .then(
-                if (useStageStyle) {
-                    if (useLiquidGlassCardEdge) {
+                when {
+                    useLiquidGlassCardEdge -> {
                         Modifier.liquidGlassRimBorder(
                             shape = cardShape,
-                            isDark = !stageIsLight
+                            isDark = isDarkCardSurface,
+                            intensity = liquidGlassCardEdgeIntensity
                         )
-                    } else {
+                    }
+                    useStageStyle -> {
                         Modifier.border(
                             width = SceneStageCardTokens.BorderWidth,
                             color = SceneStageCardTokens.borderColor(stageIsLight),
                             shape = cardShape
                         )
                     }
-                } else {
-                    Modifier
+                    else -> Modifier
                 }
             )
             .clickable(onClick = onClick),
@@ -424,6 +427,8 @@ fun PhotosetMoreGalleryCard(
         }
     }
     val useLiquidGlassCardEdge = com.example.ui.components.glass.LocalLiquidGlassCardEdge.current
+    val liquidGlassCardEdgeIntensity = com.example.ui.components.glass.LocalLiquidGlassCardEdgeIntensity.current
+    val isDarkCardSurface = if (useStageStyle) !stageIsLight else !isLight
     val cardShape = PhotosetCardShape
 
     Box(
@@ -431,21 +436,22 @@ fun PhotosetMoreGalleryCard(
             .clip(cardShape)
             .background(brush = cardBrush)
             .then(
-                if (useStageStyle) {
-                    if (useLiquidGlassCardEdge) {
+                when {
+                    useLiquidGlassCardEdge -> {
                         Modifier.liquidGlassRimBorder(
                             shape = cardShape,
-                            isDark = !stageIsLight
+                            isDark = isDarkCardSurface,
+                            intensity = liquidGlassCardEdgeIntensity
                         )
-                    } else {
+                    }
+                    useStageStyle -> {
                         Modifier.border(
                             width = SceneStageCardTokens.BorderWidth,
                             color = SceneStageCardTokens.borderColor(stageIsLight),
                             shape = cardShape
                         )
                     }
-                } else {
-                    Modifier
+                    else -> Modifier
                 }
             )
             .clickable(onClick = onClick),

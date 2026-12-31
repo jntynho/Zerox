@@ -440,6 +440,9 @@ fun OnlyhavenScreen(
                     onOpenPawchive = if (isRadialNavEnabled) null else {
                         { viewModel.navigateTo(ScreenState.Pawchive) }
                     },
+                    onOpenChaturbate = if (isRadialNavEnabled) null else {
+                        { viewModel.navigateTo(ScreenState.Chaturbate) }
+                    },
                     onOpenSaved = { viewModel.navigateTo(ScreenState.OnlyhavenSavedCreators) },
                     searchPlaceholder = if (displayTab == 0) "Search creators..." else "Search posts...",
                     colors = settingsColors
@@ -1121,6 +1124,7 @@ internal fun OnlyhavenSettingsTopBar(
     onOpenSort: (() -> Unit)? = null,
     hasActiveFilterDot: Boolean = false,
     onOpenPawchive: (() -> Unit)? = null,
+    onOpenChaturbate: (() -> Unit)? = null,
     onOpenSaved: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
     searchPlaceholder: String = "Search creators...",
@@ -1226,6 +1230,16 @@ internal fun OnlyhavenSettingsTopBar(
                                     onClick = onOpenPawchive,
                                     colors = colors,
                                     modifier = Modifier.testTag("onlyhaven_pawchive_button")
+                                )
+                            }
+
+                            if (onOpenChaturbate != null) {
+                                SettingsCircleIconButton(
+                                    icon = appIcon(AppIconRole.RADAR_WAVES),
+                                    contentDescription = "Chaturbate",
+                                    onClick = onOpenChaturbate,
+                                    colors = colors,
+                                    modifier = Modifier.testTag("onlyhaven_chaturbate_button")
                                 )
                             }
 

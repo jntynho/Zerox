@@ -193,6 +193,12 @@ fun buildRadialSecondaryDestinations(
         labelRes = R.string.nav_ekentai,
         targetScreen = ScreenState.EKentai,
         iconRole = AppIconRole.EKENTAI
+    ),
+    RadialNavDestination(
+        id = "chaturbate",
+        labelRes = R.string.nav_chaturbate,
+        targetScreen = ScreenState.Chaturbate,
+        iconRole = AppIconRole.RADAR_WAVES
     )
 )
 

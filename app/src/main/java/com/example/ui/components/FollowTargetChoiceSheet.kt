@@ -46,6 +46,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.R
+import com.example.ui.components.glass.liquidGlassCircleSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.icons.AppIconRole
@@ -172,14 +173,30 @@ fun FollowTargetChoiceSheet(
 
         Spacer(modifier = Modifier.height(14.dp))
 
+        val useLiquidGlassButtons = com.example.ui.components.glass.LocalLiquidGlassHeaderCircles.current
+        val liquidGlassDiffusion = com.example.ui.components.glass.LocalLiquidGlassHeaderCirclesDiffusion.current
+        val liquidGlassButtonStyle = com.example.ui.components.glass.LocalLiquidGlassButtonStyle.current
         Surface(
             onClick = animatedDismiss,
             shape = CircleShape,
-            color = colors.sheetButtonContainer,
+            color = if (useLiquidGlassButtons) Color.Transparent else colors.sheetButtonContainer,
             contentColor = colors.textPrimary,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
+                .then(
+                    if (useLiquidGlassButtons) {
+                        Modifier.liquidGlassCircleSurface(
+                            hazeState = null,
+                            isDark = !colors.isLight,
+                            diffusion = liquidGlassDiffusion,
+                            shape = CircleShape,
+                            style = liquidGlassButtonStyle
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
                 .testTag("follow_choice_cancel_button")
         ) {
             Box(contentAlignment = Alignment.Center) {

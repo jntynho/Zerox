@@ -67,6 +67,7 @@ enum class SettingsSection {
     DISPLAY_HOME,
     HERO_MODE,
     DISPLAY_SCENE_DETAILS,
+    DISPLAY_LIQUID_GLASS,
     DISPLAY_VIDEO_PLAYER,
     DISPLAY_DIRECTORY,
     DISPLAY_KANIME,
@@ -213,6 +214,33 @@ sealed class ScreenState {
 
     object PawchiveSaved : ScreenState() {
         override val canonicalKey: String = "secondary:pawchive_saved"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "onlyhaven",
+            showBottomBar = false
+        )
+    }
+
+    object Chaturbate : ScreenState() {
+        override val canonicalKey: String = "secondary:chaturbate"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "onlyhaven",
+            showBottomBar = false
+        )
+    }
+
+    data class ChaturbateRoom(val room: com.example.network.ChaturbateRoom) : ScreenState() {
+        override val canonicalKey: String = "secondary:chaturbate_room:${room.username}"
+        override val routePolicy: RoutePolicy = RoutePolicy(
+            layer = RouteLayer.SECONDARY,
+            ownerTabId = "onlyhaven",
+            showBottomBar = false
+        )
+    }
+
+    object ChaturbateFollowing : ScreenState() {
+        override val canonicalKey: String = "secondary:chaturbate_following"
         override val routePolicy: RoutePolicy = RoutePolicy(
             layer = RouteLayer.SECONDARY,
             ownerTabId = "onlyhaven",

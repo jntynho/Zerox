@@ -278,6 +278,7 @@ fun HeaderActionIconButton(
     val showCircles = com.example.ui.theme.LocalShowHeaderIconCircles.current
     val useLiquidGlassCircles = com.example.ui.components.glass.LocalLiquidGlassHeaderCircles.current
     val liquidGlassDiffusion = com.example.ui.components.glass.LocalLiquidGlassHeaderCirclesDiffusion.current
+    val liquidGlassButtonStyle = com.example.ui.components.glass.LocalLiquidGlassButtonStyle.current
     val applyLiquidGlass = showCircles && useLiquidGlassCircles
     val isDarkSurface = !colors.isLight
     val resolvedContainer = containerColor ?: colors.buttonContainer
@@ -302,7 +303,8 @@ fun HeaderActionIconButton(
                             hazeState = null,
                             isDark = isDarkSurface,
                             diffusion = liquidGlassDiffusion,
-                            shape = CircleShape
+                            shape = CircleShape,
+                            style = liquidGlassButtonStyle
                         )
                     } else {
                         Modifier
@@ -962,6 +964,7 @@ fun SettingsSection.title(): String = when (this) {
     SettingsSection.DISPLAY_HOME -> "Home & Cards"
     SettingsSection.HERO_MODE -> "Hero Mode"
     SettingsSection.DISPLAY_SCENE_DETAILS -> "Scene Details"
+    SettingsSection.DISPLAY_LIQUID_GLASS -> "Liquid Glass"
     SettingsSection.DISPLAY_VIDEO_PLAYER -> "Video Player"
     SettingsSection.DISPLAY_DIRECTORY -> "Directory"
     SettingsSection.DISPLAY_KANIME -> "Kanime"

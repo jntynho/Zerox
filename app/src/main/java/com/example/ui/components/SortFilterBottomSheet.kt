@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.network.StashSceneSortMode
+import com.example.ui.components.glass.liquidGlassCircleSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
@@ -96,11 +97,27 @@ fun StashSortFilterBottomSheet(
                         .testTag(resetTestTag),
                     contentAlignment = Alignment.Center
                 ) {
+                    val useLiquidGlassButtons = com.example.ui.components.glass.LocalLiquidGlassHeaderCircles.current
+                    val liquidGlassDiffusion = com.example.ui.components.glass.LocalLiquidGlassHeaderCirclesDiffusion.current
+                    val liquidGlassButtonStyle = com.example.ui.components.glass.LocalLiquidGlassButtonStyle.current
                     Box(
                         modifier = Modifier
                             .height(36.dp)
-                            .clip(CircleShape)
-                            .background(settingsColors.sheetButtonContainer)
+                            .then(
+                                if (useLiquidGlassButtons) {
+                                    Modifier.liquidGlassCircleSurface(
+                                        hazeState = null,
+                                        isDark = !settingsColors.isLight,
+                                        diffusion = liquidGlassDiffusion,
+                                        shape = CircleShape,
+                                        style = liquidGlassButtonStyle
+                                    )
+                                } else {
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(settingsColors.sheetButtonContainer)
+                                }
+                            )
                             .padding(horizontal = 14.dp),
                         contentAlignment = Alignment.Center
                     ) {

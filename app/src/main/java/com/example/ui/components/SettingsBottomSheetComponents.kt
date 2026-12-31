@@ -85,6 +85,10 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.ui.components.glass.LocalLiquidGlassButtonStyle
+import com.example.ui.components.glass.LocalLiquidGlassHeaderCircles
+import com.example.ui.components.glass.LocalLiquidGlassHeaderCirclesDiffusion
+import com.example.ui.components.glass.liquidGlassCircleSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
@@ -657,6 +661,11 @@ fun SettingsBottomSheetActionRow(
         else -> colors.primaryButtonText
     }
 
+    val useLiquidGlassButtons = LocalLiquidGlassHeaderCircles.current
+    val liquidGlassDiffusion = LocalLiquidGlassHeaderCirclesDiffusion.current
+    val liquidGlassButtonStyle = LocalLiquidGlassButtonStyle.current
+    val applyGlassSecondary = useLiquidGlassButtons && secondaryEnabled
+
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -666,8 +675,9 @@ fun SettingsBottomSheetActionRow(
             onClick = onSecondaryClick,
             enabled = secondaryEnabled,
             shape = CircleShape,
+            elevation = if (applyGlassSecondary) null else ButtonDefaults.buttonElevation(),
             colors = ButtonDefaults.buttonColors(
-                containerColor = colors.sheetButtonContainer,
+                containerColor = if (applyGlassSecondary) Color.Transparent else colors.sheetButtonContainer,
                 contentColor = colors.textPrimary,
                 disabledContainerColor = colors.sheetButtonContainer.copy(alpha = 0.5f),
                 disabledContentColor = colors.textSecondary.copy(alpha = 0.6f)
@@ -675,6 +685,19 @@ fun SettingsBottomSheetActionRow(
             modifier = Modifier
                 .weight(1f)
                 .defaultMinSize(minHeight = 48.dp)
+                .then(
+                    if (applyGlassSecondary) {
+                        Modifier.liquidGlassCircleSurface(
+                            hazeState = null,
+                            isDark = !colors.isLight,
+                            diffusion = liquidGlassDiffusion,
+                            shape = CircleShape,
+                            style = liquidGlassButtonStyle
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
                 .then(if (secondaryTestTag != null) Modifier.testTag(secondaryTestTag) else Modifier)
         ) {
             Text(
@@ -751,12 +774,28 @@ fun SettingsConfirmBottomSheet(
         colors = colors,
         leadingAction = if (iconRole != null) {
             {
+                val useLiquidGlassButtons = LocalLiquidGlassHeaderCircles.current
+                val liquidGlassDiffusion = LocalLiquidGlassHeaderCirclesDiffusion.current
+                val liquidGlassButtonStyle = LocalLiquidGlassButtonStyle.current
                 Box(
                     modifier = Modifier
                         .size(SettingsTokens.TopBarButtonSize)
-                        .clip(CircleShape)
-                        .background(
-                            if (isDanger) colors.danger.copy(alpha = 0.14f) else colors.sheetButtonContainer
+                        .then(
+                            if (!isDanger && useLiquidGlassButtons) {
+                                Modifier.liquidGlassCircleSurface(
+                                    hazeState = null,
+                                    isDark = !colors.isLight,
+                                    diffusion = liquidGlassDiffusion,
+                                    shape = CircleShape,
+                                    style = liquidGlassButtonStyle
+                                )
+                            } else {
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isDanger) colors.danger.copy(alpha = 0.14f) else colors.sheetButtonContainer
+                                    )
+                            }
                         ),
                     contentAlignment = Alignment.Center
                 ) {
@@ -906,12 +945,28 @@ fun SettingsBottomSheetCloseButton(
     colors: SettingsColors = rememberSettingsColors(),
     modifier: Modifier = Modifier
 ) {
+    val useLiquidGlassButtons = LocalLiquidGlassHeaderCircles.current
+    val liquidGlassDiffusion = LocalLiquidGlassHeaderCirclesDiffusion.current
+    val liquidGlassButtonStyle = LocalLiquidGlassButtonStyle.current
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .size(SettingsTokens.TopBarButtonSize)
-            .clip(CircleShape)
-            .background(colors.sheetButtonContainer)
+            .then(
+                if (useLiquidGlassButtons) {
+                    Modifier.liquidGlassCircleSurface(
+                        hazeState = null,
+                        isDark = !colors.isLight,
+                        diffusion = liquidGlassDiffusion,
+                        shape = CircleShape,
+                        style = liquidGlassButtonStyle
+                    )
+                } else {
+                    Modifier
+                        .clip(CircleShape)
+                        .background(colors.sheetButtonContainer)
+                }
+            )
             .clickable(role = Role.Button, onClick = onClick)
             .testTag("bottom_sheet_close_button"),
         contentAlignment = Alignment.Center

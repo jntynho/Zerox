@@ -111,11 +111,37 @@ private val LiquidMaxBarWidth = 620.dp
 private val LiquidIconSize = 22.dp
 private val LiquidCompactIconSize = 24.dp
 
-// Smooth, critically damped spring for capsule <-> circle morph (soft, velvety settle with no harsh rebound).
-private const val MorphResponseSec = 0.46
-private val LiquidMorphSpring = spring<Float>(
-    dampingRatio = 1f,
-    stiffness = (4.0 * PI * PI / (MorphResponseSec * MorphResponseSec)).toFloat(),
+// Smooth, stable collapse/expand springs paired with a soft liquid rebound on settle.
+private const val CollapseResponseSec = 0.44
+private const val ExpandResponseSec = 0.48
+private val LiquidMorphCollapseSpring = spring<Float>(
+    dampingRatio = 0.96f,
+    stiffness = (4.0 * PI * PI / (CollapseResponseSec * CollapseResponseSec)).toFloat(),
+    visibilityThreshold = 0.0005f,
+)
+private val LiquidMorphExpandSpring = spring<Float>(
+    dampingRatio = 0.86f,
+    stiffness = (4.0 * PI * PI / (ExpandResponseSec * ExpandResponseSec)).toFloat(),
+    visibilityThreshold = 0.0005f,
+)
+// Velvety, low-jerk elastic springs for the smooth tuck -> soft rebound -> calm settle sequence.
+private val LiquidReboundCompressSpec = androidx.compose.animation.core.tween<Float>(
+    durationMillis = 115,
+    easing = androidx.compose.animation.core.FastOutSlowInEasing,
+)
+private val LiquidReboundBloomSpring = spring<Float>(
+    dampingRatio = 0.64f,
+    stiffness = 240f,
+    visibilityThreshold = 0.0005f,
+)
+private val LiquidReboundSettleSpring = spring<Float>(
+    dampingRatio = 0.78f,
+    stiffness = 190f,
+    visibilityThreshold = 0.0005f,
+)
+private val LiquidReboundResetSpring = spring<Float>(
+    dampingRatio = 0.80f,
+    stiffness = 260f,
     visibilityThreshold = 0.0005f,
 )
 
@@ -280,12 +306,47 @@ fun LiquidDroidNavigationBar(
     val selectedIndex = items.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
     val selectedItem = items[selectedIndex]
 
-    val compactProgressState = animateFloatAsState(
-        targetValue = if (scrollState.isCompact) 1f else 0f,
-        animationSpec = LiquidMorphSpring,
-        label = "liquid_nav_compact",
-    )
-    val compactClamped by remember { derivedStateOf { compactProgressState.value.coerceIn(0f, 1f) } }
+    val compactProgressAnim = remember { Animatable(if (scrollState.isCompact) 1f else 0f) }
+    val reboundProgressAnim = remember { Animatable(0f) }
+    var previousCompact by remember { mutableStateOf(scrollState.isCompact) }
+
+    LaunchedEffect(scrollState.isCompact) {
+        val targetCompact = scrollState.isCompact
+        val changed = targetCompact != previousCompact
+        previousCompact = targetCompact
+        if (targetCompact) {
+            if (changed) {
+                // Stage 1: smooth, stable shrink into the left circle.
+                val morphJob = launch {
+                    compactProgressAnim.animateTo(1f, animationSpec = LiquidMorphCollapseSpring)
+                }
+                // Stage 2: subtle momentum tuck followed by a smooth, velvety rebound bloom and calm settle.
+                val reboundJob = launch {
+                    kotlinx.coroutines.delay(230L)
+                    reboundProgressAnim.animateTo(-0.065f, animationSpec = LiquidReboundCompressSpec)
+                    reboundProgressAnim.animateTo(0.052f, animationSpec = LiquidReboundBloomSpring)
+                    reboundProgressAnim.animateTo(0f, animationSpec = LiquidReboundSettleSpring)
+                }
+                morphJob.join()
+                reboundJob.join()
+            } else {
+                compactProgressAnim.snapTo(1f)
+                reboundProgressAnim.snapTo(0f)
+            }
+        } else {
+            // Expanding back open: cancel any pending rebound smoothly and bloom out gently.
+            val morphJob = launch {
+                compactProgressAnim.animateTo(0f, animationSpec = LiquidMorphExpandSpring)
+            }
+            val settleJob = launch {
+                reboundProgressAnim.animateTo(0f, animationSpec = LiquidReboundResetSpring)
+            }
+            morphJob.join()
+            settleJob.join()
+        }
+    }
+
+    val compactClamped by remember { derivedStateOf { compactProgressAnim.value.coerceIn(0f, 1f) } }
     val tabContentAlpha by remember { derivedStateOf { (1f - compactClamped * 2.1f).coerceIn(0f, 1f) } }
     val compactIconAlpha by remember { derivedStateOf { ((compactClamped - 0.42f) / 0.45f).coerceIn(0f, 1f) } }
 
@@ -350,14 +411,16 @@ fun LiquidDroidNavigationBar(
                         expandedWidth = expandedWidthDp,
                         expandedHeight = LiquidSurfaceHeight.value,
                         compactSize = LiquidCompactSize.value,
-                        compactProgress = compactProgressState.value,
+                        compactProgress = compactProgressAnim.value,
                         press = pressPuff,
                     )
                 }
             }
+            val reboundShiftUnitPx = with(density) { 28.dp.toPx() }
 
             // Capsule <-> Circle morph anchored on the left (LTR) / right (RTL).
-            // Layout alone drives width/height so CircleShape corners stay exact with zero scale wobble.
+            // Layout drives width/height smoothly (0f..1f) so CircleShape stays razor-crisp;
+            // graphicsLayer applies the soft elastic rebound scale & horizontal cushion with zero relayout.
             val capsuleModifier = Modifier
                 .layout { measurable, _ ->
                     val p = compactClamped
@@ -368,11 +431,14 @@ fun LiquidDroidNavigationBar(
                 }
                 .graphicsLayer {
                     val p = compactClamped
+                    val rebound = reboundProgressAnim.value
                     val fraction = (platterOffset.value / fullWidthPx).fastCoerceIn(-1f, 1f)
                     val dragShift = insetPx * fraction.sign * EaseOut.transform(abs(fraction))
-                    translationX = (compactVerticalInsetPx * p * if (isLtr) 1f else -1f) + dragShift
-                    scaleX = surfacePressScale
-                    scaleY = surfacePressScale
+                    val reboundShift = rebound * reboundShiftUnitPx * if (isLtr) 1f else -1f
+                    translationX = (compactVerticalInsetPx * p * if (isLtr) 1f else -1f) + dragShift + reboundShift
+                    val finalScale = surfacePressScale * (1f + rebound)
+                    scaleX = finalScale
+                    scaleY = finalScale
                     transformOrigin = TransformOrigin(0.5f, 0.5f)
                 }
                 .shadow(

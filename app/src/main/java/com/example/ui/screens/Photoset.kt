@@ -69,6 +69,7 @@ import com.example.ui.components.SettingsTokens
 import com.example.ui.components.ZoomableImage
 import com.example.ui.components.applyActorZoomAndPan
 import com.example.ui.components.rememberSettingsColors
+import com.example.ui.components.glass.liquidGlassCircleSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.appScaffoldContainerColor
 import com.example.ui.theme.appScreenBackground
@@ -133,10 +134,15 @@ fun PhotosetScreen(
             containerColor = appScaffoldContainerColor(palette.bg),
             topBar = {
                 val showHeaderCircles = com.example.ui.theme.LocalShowHeaderIconCircles.current
+                val useLiquidGlassCircles = com.example.ui.components.glass.LocalLiquidGlassHeaderCircles.current
+                val liquidGlassDiffusion = com.example.ui.components.glass.LocalLiquidGlassHeaderCirclesDiffusion.current
+                val liquidGlassButtonStyle = com.example.ui.components.glass.LocalLiquidGlassButtonStyle.current
+                val applyLiquidGlass = showHeaderCircles && useLiquidGlassCircles
                 val settingsColors = rememberSettingsColors()
+                val isDarkSurface = !settingsColors.isLight
                 val headerPillColor = settingsColors.buttonContainer
                 val countBadgeBg by androidx.compose.animation.animateColorAsState(
-                    targetValue = if (showHeaderCircles) headerPillColor else Color.Transparent,
+                    targetValue = if (showHeaderCircles && !applyLiquidGlass) headerPillColor else Color.Transparent,
                     animationSpec = com.example.ui.components.AppMotion.DefaultColorSpec,
                     label = "photoset_count_badge_bg"
                 )
@@ -166,13 +172,26 @@ fun PhotosetScreen(
 
                             Spacer(modifier = Modifier.width(6.dp))
 
-                            // Center: Scene Title (keeps clean standard pill layer in both modes)
+                            // Center: Scene Title (standard pill or Liquid Glass pill when enabled)
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(SettingsTokens.TopBarButtonSize)
-                                    .clip(CircleShape)
-                                    .background(headerPillColor)
+                                    .then(
+                                        if (applyLiquidGlass) {
+                                            Modifier.liquidGlassCircleSurface(
+                                                hazeState = null,
+                                                isDark = isDarkSurface,
+                                                diffusion = liquidGlassDiffusion,
+                                                shape = CircleShape,
+                                                style = liquidGlassButtonStyle
+                                            )
+                                        } else {
+                                            Modifier
+                                                .clip(CircleShape)
+                                                .background(headerPillColor)
+                                        }
+                                    )
                                     .padding(horizontal = 16.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -189,12 +208,25 @@ fun PhotosetScreen(
 
                             Spacer(modifier = Modifier.width(6.dp))
 
-                            // Right: Total Photos Count (transparent when Header Icon Circles is OFF, standard layer when ON)
+                            // Right: Total Photos Count (transparent when Header Icon Circles is OFF, standard/Liquid Glass when ON)
                             Row(
                                 modifier = Modifier
                                     .height(SettingsTokens.TopBarButtonSize)
-                                    .clip(CircleShape)
-                                    .background(countBadgeBg)
+                                    .then(
+                                        if (applyLiquidGlass) {
+                                            Modifier.liquidGlassCircleSurface(
+                                                hazeState = null,
+                                                isDark = isDarkSurface,
+                                                diffusion = liquidGlassDiffusion,
+                                                shape = CircleShape,
+                                                style = liquidGlassButtonStyle
+                                            )
+                                        } else {
+                                            Modifier
+                                                .clip(CircleShape)
+                                                .background(countBadgeBg)
+                                        }
+                                    )
                                     .padding(horizontal = 12.dp)
                                     .testTag("photoset_count_badge"),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -851,8 +883,12 @@ private fun PhotosetPreviewCounterPill(
     colors: com.example.ui.components.SettingsColors,
     modifier: Modifier = Modifier
 ) {
+    val useLiquidGlassCircles = com.example.ui.components.glass.LocalLiquidGlassHeaderCircles.current
+    val liquidGlassDiffusion = com.example.ui.components.glass.LocalLiquidGlassHeaderCirclesDiffusion.current
+    val liquidGlassButtonStyle = com.example.ui.components.glass.LocalLiquidGlassButtonStyle.current
+    val applyLiquidGlass = showHeaderCircles && useLiquidGlassCircles
     val bgColor by androidx.compose.animation.animateColorAsState(
-        targetValue = if (showHeaderCircles) colors.buttonContainer else Color.Transparent,
+        targetValue = if (showHeaderCircles && !applyLiquidGlass) colors.buttonContainer else Color.Transparent,
         animationSpec = com.example.ui.components.AppMotion.DefaultColorSpec,
         label = "photoset_preview_counter_bg"
     )
@@ -861,8 +897,21 @@ private fun PhotosetPreviewCounterPill(
     Box(
         modifier = modifier
             .height(SettingsTokens.TopBarButtonSize)
-            .clip(CircleShape)
-            .background(bgColor)
+            .then(
+                if (applyLiquidGlass) {
+                    Modifier.liquidGlassCircleSurface(
+                        hazeState = null,
+                        isDark = !colors.isLight,
+                        diffusion = liquidGlassDiffusion,
+                        shape = CircleShape,
+                        style = liquidGlassButtonStyle
+                    )
+                } else {
+                    Modifier
+                        .clip(CircleShape)
+                        .background(bgColor)
+                }
+            )
             .animateContentSize(
                 animationSpec = spring(
                     dampingRatio = 0.84f,

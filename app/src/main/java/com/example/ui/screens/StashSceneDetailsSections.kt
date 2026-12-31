@@ -246,6 +246,7 @@ internal fun SceneDetailsHeroSection(
     val heroShape = RoundedCornerShape(heroCornerRadius)
 
     val useLiquidGlassCardEdge = com.example.ui.components.glass.LocalLiquidGlassCardEdge.current
+    val liquidGlassCardEdgeIntensity = com.example.ui.components.glass.LocalLiquidGlassCardEdgeIntensity.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -259,7 +260,8 @@ internal fun SceneDetailsHeroSection(
                     if (useLiquidGlassCardEdge) {
                         Modifier.liquidGlassRimBorder(
                             shape = heroShape,
-                            isDark = !stageIsLight
+                            isDark = !stageIsLight,
+                            intensity = liquidGlassCardEdgeIntensity
                         )
                     } else {
                         Modifier.border(
@@ -2346,6 +2348,7 @@ internal fun SceneDetailsTagsSection(
         }
         Spacer(modifier = Modifier.height(10.dp))
         val useLiquidGlassCardEdge = com.example.ui.components.glass.LocalLiquidGlassCardEdge.current
+        val liquidGlassCardEdgeIntensity = com.example.ui.components.glass.LocalLiquidGlassCardEdgeIntensity.current
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2358,7 +2361,8 @@ internal fun SceneDetailsTagsSection(
                                 if (useLiquidGlassCardEdge) {
                                     Modifier.liquidGlassRimBorder(
                                         shape = cardShape,
-                                        isDark = !stageIsLight
+                                        isDark = !stageIsLight,
+                                        intensity = liquidGlassCardEdgeIntensity
                                     )
                                 } else {
                                     Modifier.border(

@@ -85,8 +85,10 @@ fun GoonyTheme(
     val persistedTintStrength by ThemeTintPreferences.tintStrength.collectAsState()
     val accentCardStatusBadges by com.example.ui.components.CardBadgeAccentPreferences.useAccent.collectAsState()
     val liquidGlassCardEdge by com.example.ui.components.glass.LiquidGlassAppearancePreferences.cardEdgeEnabled.collectAsState()
+    val liquidGlassCardEdgeIntensity by com.example.ui.components.glass.LiquidGlassAppearancePreferences.cardEdgeIntensity.collectAsState()
     val liquidGlassHeaderCircles by com.example.ui.components.glass.LiquidGlassAppearancePreferences.headerCirclesEnabled.collectAsState()
     val liquidGlassHeaderCirclesDiffusion by com.example.ui.components.glass.LiquidGlassAppearancePreferences.headerCirclesDiffusion.collectAsState()
+    val liquidGlassButtonStyle by com.example.ui.components.glass.LiquidGlassAppearancePreferences.buttonStyle.collectAsState()
     val effectiveTintStrength = tintStrengthOverride ?: persistedTintStrength
 
     val systemIsDark = isSystemInDarkTheme()
@@ -331,8 +333,10 @@ fun GoonyTheme(
         LocalShowHeaderIconCircles provides showHeaderIconCircles,
         com.example.ui.components.LocalAccentCardStatusBadges provides accentCardStatusBadges,
         com.example.ui.components.glass.LocalLiquidGlassCardEdge provides liquidGlassCardEdge,
+        com.example.ui.components.glass.LocalLiquidGlassCardEdgeIntensity provides liquidGlassCardEdgeIntensity,
         com.example.ui.components.glass.LocalLiquidGlassHeaderCircles provides liquidGlassHeaderCircles,
         com.example.ui.components.glass.LocalLiquidGlassHeaderCirclesDiffusion provides liquidGlassHeaderCirclesDiffusion,
+        com.example.ui.components.glass.LocalLiquidGlassButtonStyle provides liquidGlassButtonStyle,
         com.example.ui.theme.icons.LocalAppIconStyle provides resolvedIconStyle,
         androidx.compose.foundation.LocalOverscrollConfiguration provides null
     ) {

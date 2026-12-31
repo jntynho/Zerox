@@ -86,6 +86,7 @@ fun CoreMediaPlayer(
     enableGestures: Boolean = true,
     lockInlinePortrait: Boolean = true,
     hideDefaultControls: Boolean = false,
+    showAllQualities: Boolean = false,
     onClose: () -> Unit,
     onTerminateAll: (() -> Unit)? = null,
     onFullscreen: ((currentPositionMs: Long) -> Unit)? = null,
@@ -1042,10 +1043,15 @@ fun CoreMediaPlayer(
             vrStereoMode = vrStereoMode,
             qualities = qualities,
             selectedQualityIndex = activeQualityIndex,
+            showAllQualities = showAllQualities,
             onSelectQuality = { newIndex ->
                 if (newIndex in qualities.indices && newIndex != activeQualityIndex) {
                     val targetQuality = qualities[newIndex]
-                    val targetLabel = formatQualityDisplayLabel(targetQuality.quality)
+                    val targetLabel = if (showAllQualities) {
+                        targetQuality.quality.trim().ifBlank { "Stream" }
+                    } else {
+                        formatQualityDisplayLabel(targetQuality.quality)
+                    }
                     switchingQualityLabel = targetLabel
                     coroutineScope.launch {
                         delay(2200)
@@ -1277,6 +1283,7 @@ fun GoPlayer(
     startInVrMode: Boolean = false,
     exoPlayer: ExoPlayer? = null,
     lockInlinePortrait: Boolean = true,
+    showAllQualities: Boolean = false,
     onClose: () -> Unit,
     onTerminateAll: (() -> Unit)? = null,
     onProgressUpdate: ((positionMs: Long, durationMs: Long, forcePersist: Boolean) -> Unit)? = null
@@ -1292,6 +1299,7 @@ fun GoPlayer(
         startInVrMode = startInVrMode,
         exoPlayer = exoPlayer,
         lockInlinePortrait = lockInlinePortrait,
+        showAllQualities = showAllQualities,
         onClose = onClose,
         onTerminateAll = onTerminateAll,
         onProgressUpdate = onProgressUpdate
@@ -1312,6 +1320,7 @@ fun InlineCardPlayer(
     enableGestures: Boolean = true,
     lockInlinePortrait: Boolean = true,
     hideDefaultControls: Boolean = false,
+    showAllQualities: Boolean = false,
     onClose: () -> Unit,
     onFullscreen: (currentPositionMs: Long) -> Unit,
     onFullscreenWithMode: ((currentPositionMs: Long, startInLandscape: Boolean) -> Unit)? = null,
@@ -1330,6 +1339,7 @@ fun InlineCardPlayer(
         enableGestures = enableGestures,
         lockInlinePortrait = lockInlinePortrait,
         hideDefaultControls = hideDefaultControls,
+        showAllQualities = showAllQualities,
         onClose = onClose,
         onFullscreen = onFullscreen,
         onFullscreenWithMode = onFullscreenWithMode,

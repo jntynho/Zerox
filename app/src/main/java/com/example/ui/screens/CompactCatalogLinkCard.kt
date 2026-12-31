@@ -477,6 +477,7 @@ fun CompactCatalogLinkCard(
     ) {
         // 1. Cover Box (16:9 for StashDB, 545:366 for JAVStash.org)
         val useLiquidGlassCardEdge = LocalLiquidGlassCardEdge.current
+        val liquidGlassCardEdgeIntensity = com.example.ui.components.glass.LocalLiquidGlassCardEdgeIntensity.current
         val isDarkCardSurface = !isAppLightTheme()
         Box(
             modifier = Modifier
@@ -490,7 +491,8 @@ fun CompactCatalogLinkCard(
                     } else if (useLiquidGlassCardEdge) {
                         Modifier.liquidGlassRimBorder(
                             shape = cardShape,
-                            isDark = isDarkCardSurface
+                            isDark = isDarkCardSurface,
+                            intensity = liquidGlassCardEdgeIntensity
                         )
                     } else {
                         Modifier

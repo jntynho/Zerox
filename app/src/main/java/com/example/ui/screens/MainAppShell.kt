@@ -851,6 +851,20 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                 is ScreenState.PawchiveSaved -> PawchiveSavedScreen(
                                                     viewModel = viewModel
                                                 )
+                                                is ScreenState.Chaturbate -> ChaturbateScreen(
+                                                    onOpenRoom = { room -> viewModel.navigateTo(ScreenState.ChaturbateRoom(room)) },
+                                                    onOpenFollowing = { viewModel.navigateTo(ScreenState.ChaturbateFollowing) },
+                                                    onBack = { viewModel.navigateBack() }
+                                                )
+                                                is ScreenState.ChaturbateFollowing -> ChaturbateFollowingScreen(
+                                                    onOpenRoom = { room -> viewModel.navigateTo(ScreenState.ChaturbateRoom(room)) },
+                                                    onBack = { viewModel.navigateBack() }
+                                                )
+                                                is ScreenState.ChaturbateRoom -> ChaturbateRoomScreen(
+                                                    room = screen.room,
+                                                    onOpenRoom = { otherRoom -> viewModel.navigateTo(ScreenState.ChaturbateRoom(otherRoom)) },
+                                                    onBack = { viewModel.navigateBack() }
+                                                )
                                                 is ScreenState.KanimeCatalog -> KanimeCatalogScreen(
                                                     viewModel = viewModel,
                                                     order = screen.order,
@@ -1986,7 +2000,8 @@ private fun ScreenState.isRadialArcDestination(): Boolean = when (this) {
     is ScreenState.Kanime,
     is ScreenState.Instagram,
     is ScreenState.Pawchive,
-    is ScreenState.EKentai -> true
+    is ScreenState.EKentai,
+    is ScreenState.Chaturbate -> true
     else -> false
 }
 
