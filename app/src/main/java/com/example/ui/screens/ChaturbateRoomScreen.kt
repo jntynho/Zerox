@@ -125,14 +125,13 @@ fun ChaturbateRoomScreen(
     val followedCreator = followedMap[room.username.lowercase(Locale.US)]
     val isFollowed = followedCreator != null
 
-    val sharedPlayer = remember(context) { PlayerFactory.createPlayer(context) }
+    val sharedPlayer = remember(context) { PlayerFactory.createPlayer(context, isLive = true) }
     DisposableEffect(sharedPlayer) {
         onDispose {
             runCatching { sharedPlayer.release() }
         }
     }
 
-    var reloadNonce by remember { mutableIntStateOf(0) }
     var streamReloadNonce by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -162,7 +161,7 @@ fun ChaturbateRoomScreen(
     }
 
     // Load room details and ALL HLS qualities
-    LaunchedEffect(room.username, reloadNonce, streamReloadNonce) {
+    LaunchedEffect(room.username, streamReloadNonce) {
         if (loadError != null || details?.room?.username?.equals(room.username, ignoreCase = true) != true) {
             details = null
         }
@@ -172,17 +171,29 @@ fun ChaturbateRoomScreen(
         result.fold(
             onSuccess = { loaded ->
                 details = loaded
-                playerVisible = true
+                playerVisible = loaded.isOnline && loaded.variants.isNotEmpty()
+                if (!loaded.isOnline || loaded.variants.isEmpty()) {
+                    runCatching {
+                        sharedPlayer.stop()
+                        sharedPlayer.clearMediaItems()
+                    }
+                }
             },
             onFailure = { err ->
                 loadError = err.message ?: context.getString(R.string.chaturbate_room_load_error)
+                if (details == null || details?.variants.isNullOrEmpty()) {
+                    runCatching {
+                        sharedPlayer.stop()
+                        sharedPlayer.clearMediaItems()
+                    }
+                }
             }
         )
         isLoading = false
     }
 
     // Load More Rooms (Women only, excluding current room)
-    LaunchedEffect(room.username, reloadNonce, moreRoomsReloadNonce) {
+    LaunchedEffect(room.username, moreRoomsReloadNonce) {
         isLoadingMoreRooms = true
         moreRoomsError = false
         val currentKey = room.username.lowercase(Locale.US)
@@ -377,7 +388,10 @@ fun ChaturbateRoomScreen(
                                 defaultHeaders = currentDetails?.headers.orEmpty(),
                                 exoPlayer = sharedPlayer,
                                 showAllQualities = true,
-                                onClose = { playerVisible = false },
+                                onClose = {
+                                    runCatching { sharedPlayer.pause() }
+                                    playerVisible = false
+                                },
                                 onFullscreen = { isFullscreen = true },
                                 onRefreshStream = { streamReloadNonce++ },
                                 modifier = Modifier.fillMaxSize()
@@ -394,7 +408,14 @@ fun ChaturbateRoomScreen(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .background(Color.Black.copy(alpha = 0.45f))
-                                    .clickable(role = Role.Button) { playerVisible = true },
+                                    .clickable(role = Role.Button) {
+                                        playerVisible = true
+                                        runCatching {
+                                            sharedPlayer.seekToDefaultPosition()
+                                            sharedPlayer.playWhenReady = true
+                                            sharedPlayer.play()
+                                        }
+                                    },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Box(
@@ -413,7 +434,7 @@ fun ChaturbateRoomScreen(
                                 }
                             }
                         }
-                        currentDetails != null && !isFullscreen -> {
+                        (currentDetails != null || loadError != null) && !isFullscreen -> {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -426,7 +447,7 @@ fun ChaturbateRoomScreen(
                                     modifier = Modifier.size(28.dp)
                                 )
                                 Text(
-                                    text = stringResource(R.string.chaturbate_room_load_error),
+                                    text = loadError ?: stringResource(R.string.chaturbate_room_load_error),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.88f),
                                     textAlign = TextAlign.Center

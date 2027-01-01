@@ -25,6 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -205,11 +206,25 @@ fun PlayerControlsOverlay(
         }
     }
 
+    val activeQuality = qualities.getOrNull(selectedQualityIndex)
+    val isLiveStream = title.contains("• LIVE", ignoreCase = true) ||
+        title.contains("(LIVE)", ignoreCase = true) ||
+        OkHttpMediaDataSource.isLiveStreamUrl(
+            url = activeQuality?.url.orEmpty(),
+            isLiveHint = activeQuality?.isLive == true
+        )
+
     val cleanQualities = remember(qualities, selectedQualityIndex, showAllQualities) {
         val rawList = if (qualities.isNotEmpty()) qualities else listOf(StreamQuality(quality = "1080p", url = ""))
         if (showAllQualities) {
-            rawList.mapIndexed { idx, q ->
-                idx to q.quality.trim().ifBlank { "Stream ${idx + 1}" }
+            val seenUrls = HashSet<String>()
+            rawList.mapIndexedNotNull { idx, q ->
+                val dedupeKey = q.url.ifBlank { "idx_$idx" }
+                if (!seenUrls.add(dedupeKey)) {
+                    null
+                } else {
+                    idx to q.quality.trim().ifBlank { "Stream ${idx + 1}" }
+                }
             }
         } else {
             val validPairs = rawList.mapIndexedNotNull { idx, q ->
@@ -353,16 +368,18 @@ fun PlayerControlsOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(centerGap)
                 ) {
-                    IconButton(
-                        onClick = onRewind10s,
-                        modifier = Modifier.size(centerIconSize)
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.REWIND_10),
-                            contentDescription = "Rewind 10s",
-                            tint = Color.White,
-                            modifier = Modifier.size(if (isFullscreen) 36.dp else 28.dp)
-                        )
+                    if (!isLiveStream) {
+                        IconButton(
+                            onClick = onRewind10s,
+                            modifier = Modifier.size(centerIconSize)
+                        ) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.REWIND_10),
+                                contentDescription = "Rewind 10s",
+                                tint = Color.White,
+                                modifier = Modifier.size(if (isFullscreen) 36.dp else 28.dp)
+                            )
+                        }
                     }
 
                     IconButton(
@@ -382,16 +399,18 @@ fun PlayerControlsOverlay(
                         )
                     }
 
-                    IconButton(
-                        onClick = onForward10s,
-                        modifier = Modifier.size(centerIconSize)
-                    ) {
-                        Icon(
-                            imageVector = appIcon(AppIconRole.FORWARD_10),
-                            contentDescription = "Forward 10s",
-                            tint = Color.White,
-                            modifier = Modifier.size(if (isFullscreen) 36.dp else 28.dp)
-                        )
+                    if (!isLiveStream) {
+                        IconButton(
+                            onClick = onForward10s,
+                            modifier = Modifier.size(centerIconSize)
+                        ) {
+                            Icon(
+                                imageVector = appIcon(AppIconRole.FORWARD_10),
+                                contentDescription = "Forward 10s",
+                                tint = Color.White,
+                                modifier = Modifier.size(if (isFullscreen) 36.dp else 28.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -408,38 +427,65 @@ fun PlayerControlsOverlay(
                     )
                     .align(Alignment.BottomCenter)
             ) {
-                // 1. Scrubber Bar at the top of bottom controls
-                PlayerTimelineScrubber(
-                    currentPos = currentPos,
-                    bufferedPos = bufferedPos,
-                    duration = duration,
-                    isFullscreen = isFullscreen,
-                    onScrubbingChanged = onScrubbingChanged,
-                    onSeekLive = onSeekLive,
-                    onSeekFinal = onSeekFinal,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                // 1. Scrubber Bar at the top of bottom controls (VOD only)
+                if (!isLiveStream) {
+                    PlayerTimelineScrubber(
+                        currentPos = currentPos,
+                        bufferedPos = bufferedPos,
+                        duration = duration,
+                        isFullscreen = isFullscreen,
+                        onScrubbingChanged = onScrubbingChanged,
+                        onSeekLive = onSeekLive,
+                        onSeekFinal = onSeekFinal,
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
-                Spacer(modifier = Modifier.height(if (isFullscreen) 4.dp else 2.dp))
+                    Spacer(modifier = Modifier.height(if (isFullscreen) 4.dp else 2.dp))
+                }
 
-                // 2. Video Duration on the LEFT and Action buttons on the RIGHT
+                // 2. Video Duration or Interactive LIVE Badge on the LEFT and Action buttons on the RIGHT
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Video Duration or Interactive LIVE Badge on the LEFT
-                    val activeQualityUrl = qualities.getOrNull(selectedQualityIndex)?.url.orEmpty()
-                    val isLiveStream = title.contains("• LIVE", ignoreCase = true) ||
-                        title.contains("(LIVE)", ignoreCase = true) ||
-                        activeQualityUrl.contains("cb_live_", ignoreCase = true) ||
-                        activeQualityUrl.contains("llhls.m3u8", ignoreCase = true)
-
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (!isLiveStream) {
+                        if (isLiveStream) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xFFDC2626).copy(alpha = 0.88f),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .clickable(enabled = onJumpToLive != null) {
+                                        onJumpToLive?.invoke()
+                                    }
+                                    .testTag("player_live_badge_button")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White)
+                                    )
+                                    Text(
+                                        text = "LIVE",
+                                        color = Color.White,
+                                        fontSize = if (isFullscreen) 11.5.sp else 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.6.sp
+                                    )
+                                }
+                            }
+                        } else {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     text = formatPlayerDuration(currentPos),

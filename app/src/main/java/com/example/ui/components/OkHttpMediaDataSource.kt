@@ -41,6 +41,8 @@ class OkHttpMediaDataSource(
     private val requestProperties = HttpDataSource.RequestProperties()
 
     private var dataSpec: DataSpec? = null
+    @Volatile
+    private var activeCall: Call? = null
     private var response: Response? = null
     private var responseByteStream: InputStream? = null
     private var opened: Boolean = false
@@ -79,9 +81,12 @@ class OkHttpMediaDataSource(
         transferInitializing(dataSpec)
 
         val request = buildOkHttpRequest(dataSpec)
+        val call = callFactory.newCall(request)
+        activeCall = call
         val executedResponse = try {
-            callFactory.newCall(request).execute()
+            call.execute()
         } catch (e: IOException) {
+            if (activeCall === call) activeCall = null
             throw HttpDataSource.HttpDataSourceException.createForIOException(
                 e,
                 dataSpec,
@@ -207,6 +212,12 @@ class OkHttpMediaDataSource(
     }
 
     private fun closeConnectionQuietly() {
+        val callToCancel = activeCall
+        activeCall = null
+        try {
+            callToCancel?.cancel()
+        } catch (_: Exception) {
+        }
         try {
             responseByteStream?.close()
         } catch (_: Exception) {
@@ -349,12 +360,17 @@ class OkHttpMediaDataSource(
         fun isChaturbateCdnHost(url: String): Boolean {
             val host = url.toHttpUrlOrNull()?.host?.lowercase(Locale.US)
                 ?: return url.contains("mmcdn.com", ignoreCase = true) ||
+                    url.contains("mmcdn.net", ignoreCase = true) ||
                     url.contains("highwebmedia.com", ignoreCase = true) ||
                     url.contains("doppiocdn.com", ignoreCase = true) ||
                     url.contains("doppiocdn.net", ignoreCase = true) ||
-                    url.contains("doppiocdn.live", ignoreCase = true)
+                    url.contains("doppiocdn.live", ignoreCase = true) ||
+                    url.contains("doppiocdn.org", ignoreCase = true) ||
+                    url.contains("doppiocdn.media", ignoreCase = true)
             return host == "mmcdn.com" ||
                 host.endsWith(".mmcdn.com") ||
+                host == "mmcdn.net" ||
+                host.endsWith(".mmcdn.net") ||
                 host == "highwebmedia.com" ||
                 host.endsWith(".highwebmedia.com") ||
                 host == "doppiocdn.com" ||
@@ -362,7 +378,27 @@ class OkHttpMediaDataSource(
                 host == "doppiocdn.net" ||
                 host.endsWith(".doppiocdn.net") ||
                 host == "doppiocdn.live" ||
-                host.endsWith(".doppiocdn.live")
+                host.endsWith(".doppiocdn.live") ||
+                host == "doppiocdn.org" ||
+                host.endsWith(".doppiocdn.org") ||
+                host == "doppiocdn.media" ||
+                host.endsWith(".doppiocdn.media")
+        }
+
+        /**
+         * Unified live-stream detection covering Chaturbate CDNs, LL-HLS, sfm4s CMAF playlists,
+         * cb_live_ tags, and RTSP streams.
+         */
+        fun isLiveStreamUrl(url: String, isLiveHint: Boolean = false): Boolean {
+            if (isLiveHint) return true
+            if (url.isBlank()) return false
+            val lower = url.lowercase(Locale.US)
+            return isChaturbateCdnHost(url) ||
+                lower.contains("cb_live_") ||
+                lower.contains("llhls.m3u8") ||
+                lower.contains("playlist_sfm4s.m3u8") ||
+                lower.startsWith("rtsp://") ||
+                lower.startsWith("rtsps://")
         }
 
         /**
@@ -464,7 +500,20 @@ class OkHttpMediaDataSource(
                     putCaseInsensitive("Sec-Fetch-Mode", "cors")
                 }
                 if (merged.keys.none { it.equals("Sec-Fetch-Site", ignoreCase = true) }) {
-                    putCaseInsensitive("Sec-Fetch-Site", "cross-site")
+                    val sourceHost = merged.entries
+                        .firstOrNull { it.key.equals("Origin", ignoreCase = true) }?.value
+                        ?.toHttpUrlOrNull()?.host?.lowercase(Locale.US)
+                        ?: merged.entries
+                            .firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
+                            ?.toHttpUrlOrNull()?.host?.lowercase(Locale.US)
+                    val targetHost = requestUrl.toHttpUrlOrNull()?.host?.lowercase(Locale.US)
+                    val secFetchSite = when {
+                        sourceHost != null && targetHost != null && sourceHost == targetHost -> "same-origin"
+                        sourceHost != null && targetHost != null &&
+                            (sourceHost.endsWith(".$targetHost") || targetHost.endsWith(".$sourceHost")) -> "same-site"
+                        else -> "cross-site"
+                    }
+                    putCaseInsensitive("Sec-Fetch-Site", secFetchSite)
                 }
             }
 

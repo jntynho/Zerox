@@ -103,7 +103,14 @@ data class ChaturbateQualityVariant(
             url = url,
             format = "HLS",
             isDefault = isDefault,
-            headers = headers
+            headers = headers,
+            width = width,
+            height = height,
+            fps = fps,
+            bandwidthBps = bandwidthBps,
+            codecs = codecs,
+            isAuto = isAuto,
+            isLive = true
         )
 }
 
@@ -119,21 +126,31 @@ data class ChaturbateRoomDetails(
     val headers: Map<String, String>,
     val fallbackStreamUrls: List<String> = emptyList()
 ) {
-    fun toStreamQualities(): List<StreamQuality> =
-        variants.mapIndexed { index, variant ->
-            val fallbacks = fallbackStreamUrls
-                .filter { it.isNotBlank() && it != variant.url }
-                .distinct()
-                .map { fbUrl ->
-                    StreamQuality(
-                        quality = variant.label,
-                        url = fbUrl,
-                        format = "HLS",
-                        isDefault = false,
-                        headers = headers,
-                        sourcePageUrl = room.roomUrl
-                    )
-                }
+    fun toStreamQualities(): List<StreamQuality> {
+        val backupMasterCandidates = fallbackStreamUrls
+            .filter { it.isNotBlank() && it != hlsMasterUrl }
+            .distinct()
+            .map { fbUrl ->
+                StreamQuality(
+                    quality = "Auto",
+                    url = fbUrl,
+                    format = "HLS",
+                    isDefault = false,
+                    headers = headers,
+                    sourcePageUrl = room.roomUrl,
+                    isAuto = true,
+                    isLive = true
+                )
+            }
+
+        return variants.mapIndexed { index, variant ->
+            val fallbacks = if (variant.isAuto) {
+                backupMasterCandidates.filter { it.url != variant.url }
+            } else {
+                // Keep manual variants free of mislabeled master playlists so switching
+                // or retrying never silently swaps a specific resolution for another host's master
+                emptyList()
+            }
             variant.toStreamQuality(
                 headers = headers,
                 isDefault = variant.isAuto || (index == 0 && variants.none { it.isAuto })
@@ -142,4 +159,5 @@ data class ChaturbateRoomDetails(
                 fallbackCandidates = fallbacks
             )
         }
+    }
 }

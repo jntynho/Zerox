@@ -34,7 +34,14 @@ data class StreamQuality(
     val headers: Map<String, String> = emptyMap(),
     val sourcePageUrl: String? = null,
     val fallbackCandidates: List<StreamQuality> = emptyList(),
-    val parts: List<StreamPart> = emptyList()
+    val parts: List<StreamPart> = emptyList(),
+    val width: Int = 0,
+    val height: Int = 0,
+    val fps: Float = 0f,
+    val bandwidthBps: Long = 0L,
+    val codecs: String = "",
+    val isAuto: Boolean = false,
+    val isLive: Boolean = false
 )
 
 data class SubtitleTrack(

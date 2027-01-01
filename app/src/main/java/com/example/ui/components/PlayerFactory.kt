@@ -20,9 +20,13 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.ConcatenatingMediaSource2
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.example.network.MediaUrlValidator
 import java.io.File
@@ -121,11 +125,47 @@ object PlayerFactory {
             .build()
     }
 
-    fun createPlayer(context: Context, isPreviewOrTrailer: Boolean = false): ExoPlayer {
-        val loadControl = if (isPreviewOrTrailer) {
-            createPreviewLoadControl()
-        } else {
-            createAdaptiveLoadControl(context)
+    fun createLiveLoadControl(context: Context): DefaultLoadControl {
+        val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val isLowRam = am?.isLowRamDevice == true
+        val targetBytes = if (isLowRam) 16 * 1024 * 1024 else 28 * 1024 * 1024
+        return DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 6_000,
+                /* maxBufferMs = */ if (isLowRam) 16_000 else 24_000,
+                /* bufferForPlaybackMs = */ 1_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 2_500
+            )
+            .setTargetBufferBytes(targetBytes)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+    }
+
+    private fun createLiveLoadErrorHandlingPolicy(): LoadErrorHandlingPolicy =
+        object : DefaultLoadErrorHandlingPolicy(3) {
+            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                val ex = loadErrorInfo.exception
+                if (ex is HttpDataSource.InvalidResponseCodeException) {
+                    val code = ex.responseCode
+                    // Fail fast on permanent / auth / rate-limit errors so app fallback/refresh handles them cleanly
+                    if (code == 401 || code == 403 || code == 404 || code == 410 || code == 429) {
+                        return androidx.media3.common.C.TIME_UNSET
+                    }
+                }
+                val count = loadErrorInfo.errorCount.coerceAtLeast(1)
+                return minOf((count - 1) * 700L + 400L, 2_500L)
+            }
+        }
+
+    fun createPlayer(
+        context: Context,
+        isPreviewOrTrailer: Boolean = false,
+        isLive: Boolean = false
+    ): ExoPlayer {
+        val loadControl = when {
+            isPreviewOrTrailer -> createPreviewLoadControl()
+            isLive -> createLiveLoadControl(context)
+            else -> createAdaptiveLoadControl(context)
         }
 
         val renderersFactory = DefaultRenderersFactory(context.applicationContext)
@@ -155,7 +195,7 @@ object PlayerFactory {
             .setTrackSelector(trackSelector)
             .setAudioAttributes(audioAttributes, !isPreviewOrTrailer)
             .setLoadControl(loadControl)
-            .setSeekParameters(if (isPreviewOrTrailer) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT)
+            .setSeekParameters(if (isPreviewOrTrailer || isLive) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .build().apply {
@@ -169,7 +209,8 @@ object PlayerFactory {
         headers: Map<String, String> = emptyMap(),
         formatHint: String? = null,
         subtitles: List<com.example.network.SubtitleTrack> = emptyList(),
-        defaultSubtitleIndex: Int = 0
+        defaultSubtitleIndex: Int = 0,
+        isLive: Boolean = false
     ): MediaSource {
         val url = rawUrl.trim().substringBefore("#res=")
         val userAgent = headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value ?: DEFAULT_UA
@@ -208,19 +249,20 @@ object PlayerFactory {
 
         val upstreamFactory = DefaultDataSource.Factory(context, httpFactory)
 
+        val isLiveStream = OkHttpMediaDataSource.isLiveStreamUrl(url, isLiveHint = isLive)
+        val isLlHls = url.contains("llhls.m3u8", ignoreCase = true)
+
         // For local files, large cloud debrid, live HLS, and direct file-hoster/CDN streams with custom headers, stream directly via upstream factory
-        // to preserve session cookies/headers across Range requests and prevent thrashing the 64MB LRU disk cache.
+        // to preserve session cookies/headers across Range requests and prevent caching stale live playlists in the 64MB LRU disk cache.
         val resolvedFormatHint = formatHint?.uppercase()?.trim()
         val isDebridOrDirectCdn = isLocalUri ||
             isRtspStream ||
+            isLiveStream ||
             resolvedFormatHint == "RTSP" ||
             resolvedFormatHint == "SS" ||
             resolvedFormatHint == "TS" ||
             resolvedFormatHint == "AUTO" ||
             isChaturbateCdn ||
-            url.contains("mmcdn.com", ignoreCase = true) ||
-            url.contains("highwebmedia.com", ignoreCase = true) ||
-            url.contains("llhls.m3u8", ignoreCase = true) ||
             url.contains("real-debrid.com", ignoreCase = true) ||
             url.contains("rdeb.io", ignoreCase = true) ||
             url.contains("rdb.so", ignoreCase = true) ||
@@ -264,30 +306,38 @@ object PlayerFactory {
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
         val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(url))
 
-        if (isChaturbateCdn ||
-            url.contains("llhls.m3u8", ignoreCase = true) ||
-            url.contains("mmcdn.com", ignoreCase = true) ||
-            url.contains("highwebmedia.com", ignoreCase = true) ||
-            url.contains("cb_live_", ignoreCase = true)
-        ) {
-            mediaItemBuilder.setLiveConfiguration(
+        if (isLiveStream) {
+            val liveConfig = if (isLlHls) {
                 MediaItem.LiveConfiguration.Builder()
-                    .setTargetOffsetMs(4000L)
-                    .setMinOffsetMs(1500L)
-                    .setMaxOffsetMs(30_000L)
-                    .setMinPlaybackSpeed(0.95f)
-                    .setMaxPlaybackSpeed(1.05f)
+                    .setTargetOffsetMs(4_000L)
+                    .setMinOffsetMs(1_500L)
+                    .setMaxOffsetMs(20_000L)
+                    .setMinPlaybackSpeed(0.96f)
+                    .setMaxPlaybackSpeed(1.04f)
                     .build()
-            )
+            } else {
+                MediaItem.LiveConfiguration.Builder()
+                    .setTargetOffsetMs(8_000L)
+                    .setMinOffsetMs(3_000L)
+                    .setMaxOffsetMs(30_000L)
+                    .setMinPlaybackSpeed(0.97f)
+                    .setMaxPlaybackSpeed(1.03f)
+                    .build()
+            }
+            mediaItemBuilder.setLiveConfiguration(liveConfig)
         }
 
         val ext = if (isLocalUri && !url.endsWith(".m3u8", ignoreCase = true)) "" else MediaUrlValidator.mediaExtensionOf(url)
         val resolvedFormat = formatHint?.uppercase()?.trim()
+        val isHlsRequest = ext == "m3u8" ||
+            url.contains(".m3u8", ignoreCase = true) ||
+            url.contains("format=m3u8", ignoreCase = true) ||
+            resolvedFormat == "HLS"
 
         // Always set APPLICATION_M3U8 for .m3u8 / HLS, APPLICATION_MPD for DASH, APPLICATION_SS for SmoothStreaming, APPLICATION_RTSP for RTSP
         if (isRtspStream || resolvedFormat == "RTSP") {
             mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_RTSP)
-        } else if (ext == "m3u8" || url.contains(".m3u8", ignoreCase = true) || url.contains("format=m3u8", ignoreCase = true) || resolvedFormat == "HLS") {
+        } else if (isHlsRequest) {
             mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
         } else if (!isLocalUri) {
             when {
@@ -338,7 +388,15 @@ object PlayerFactory {
             mediaItemBuilder.setSubtitleConfigurations(subtitleConfigs)
         }
 
-        return mediaSourceFactory.createMediaSource(mediaItemBuilder.build())
+        val mediaItem = mediaItemBuilder.build()
+        return if (isHlsRequest && isLiveStream) {
+            HlsMediaSource.Factory(dataSourceFactory)
+                .setAllowChunklessPreparation(true)
+                .setLoadErrorHandlingPolicy(createLiveLoadErrorHandlingPolicy())
+                .createMediaSource(mediaItem)
+        } else {
+            mediaSourceFactory.createMediaSource(mediaItem)
+        }
     }
 
     fun buildConcatenatedMediaSource(

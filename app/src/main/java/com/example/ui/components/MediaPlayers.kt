@@ -116,16 +116,30 @@ fun CoreMediaPlayer(
 
     var activeQualityIndex by remember(qualities, activeExoPlayer) {
         val savedUrl = playerSession.selectedQualityUrl
-        val savedIdx = if (!savedUrl.isNullOrBlank()) {
+        val savedUrlIdx = if (!savedUrl.isNullOrBlank()) {
             qualities.indexOfFirst { it.url == savedUrl }
         } else -1
+        val savedSemanticIdx = when {
+            savedUrlIdx >= 0 -> savedUrlIdx
+            playerSession.selectedQualityIsAuto -> qualities.indexOfFirst { it.isAuto }
+            !playerSession.selectedQualityLabel.isNullOrBlank() ->
+                qualities.indexOfFirst { it.quality.equals(playerSession.selectedQualityLabel, ignoreCase = true) }
+            playerSession.selectedQualityHeight > 0 ->
+                qualities.indexOfFirst { it.height == playerSession.selectedQualityHeight }
+            else -> -1
+        }
         val defaultIdx = qualities.indexOfFirst { it.isDefault }
         val resolvedIdx = when {
-            savedIdx >= 0 -> savedIdx
+            savedSemanticIdx >= 0 -> savedSemanticIdx
             defaultIdx >= 0 -> defaultIdx
             else -> 0
         }
-        playerSession.selectedQualityUrl = qualities.getOrNull(resolvedIdx)?.url
+        qualities.getOrNull(resolvedIdx)?.let { chosen ->
+            playerSession.selectedQualityUrl = chosen.url
+            playerSession.selectedQualityLabel = chosen.quality
+            playerSession.selectedQualityHeight = chosen.height
+            playerSession.selectedQualityIsAuto = chosen.isAuto
+        }
         mutableIntStateOf(resolvedIdx)
     }
     val primaryQuality = remember(qualities, activeQualityIndex) {
@@ -481,23 +495,33 @@ fun CoreMediaPlayer(
 
     val currentOnRefreshStream by rememberUpdatedState(onRefreshStream)
 
-    val tryAdvanceFallbackOrQuality: (allowSourceRefresh: Boolean) -> Boolean = { allowSourceRefresh ->
+    val tryAdvanceFallbackOrQuality: (allowSourceRefresh: Boolean, httpStatusCode: Int?) -> Boolean = { allowSourceRefresh, httpStatusCode ->
         val currentBase = primaryQuality
+        val isCurrentLive = currentBase?.isLive == true ||
+            OkHttpMediaDataSource.isLiveStreamUrl(currentBase?.url.orEmpty())
         val nextFallbackIdx = activeFallbackIndex + 1
+        val nowMs = System.currentTimeMillis()
+        val canRefreshByBudget = playerSession.liveSourceRefreshAttempts < 2 &&
+            (nowMs - playerSession.lastLiveRefreshAttemptMs >= 1_500L)
+        val isRateLimited = httpStatusCode == 429
+        val isAuthOrExpired = httpStatusCode in listOf(401, 403, 404, 410)
+
         when {
+            isRateLimited -> false
             currentBase != null && nextFallbackIdx < currentBase.fallbackCandidates.size -> {
                 PlayerSessionTracker.clearSession(activeExoPlayer)
                 activeFallbackIndex = nextFallbackIdx
                 true
             }
-            allowSourceRefresh && currentOnRefreshStream != null && httpForceRefreshCount < 1 -> {
+            allowSourceRefresh && currentOnRefreshStream != null && canRefreshByBudget -> {
+                playerSession.liveSourceRefreshAttempts += 1
+                playerSession.lastLiveRefreshAttemptMs = nowMs
                 httpForceRefreshCount++
-                PlayerSessionTracker.clearSession(activeExoPlayer)
                 activeFallbackIndex = -1
                 currentOnRefreshStream?.invoke()
                 true
             }
-            allowSourceRefresh && !currentBase?.sourcePageUrl.isNullOrBlank() && httpForceRefreshCount < 1 -> {
+            allowSourceRefresh && !isCurrentLive && !currentBase?.sourcePageUrl.isNullOrBlank() && httpForceRefreshCount < 1 -> {
                 httpForceRefreshCount++
                 com.example.network.VideoResolvers.invalidatePornhubCache(currentBase?.sourcePageUrl)
                 PlayerSessionTracker.clearSession(activeExoPlayer)
@@ -506,10 +530,20 @@ fun CoreMediaPlayer(
                 retryTrigger++
                 true
             }
-            activeQualityIndex < qualities.lastIndex -> {
+            // Do not cascade through all N manual resolution variants when a live stream
+            // returns auth/expired errors (they all share the same expired session/token)
+            !isCurrentLive && !isAuthOrExpired && activeQualityIndex < qualities.lastIndex -> {
                 PlayerSessionTracker.clearSession(activeExoPlayer)
                 activeQualityIndex += 1
                 true
+            }
+            isCurrentLive && currentBase != null && !currentBase.isAuto &&
+                qualities.any { it.isAuto } -> {
+                val autoIdx = qualities.indexOfFirst { it.isAuto }
+                if (autoIdx >= 0 && autoIdx != activeQualityIndex) {
+                    activeQualityIndex = autoIdx
+                    true
+                } else false
             }
             else -> false
         }
@@ -532,20 +566,28 @@ fun CoreMediaPlayer(
         onFormatChanged = {
             isRealHdrStream = checkIsVideoRealHdr(activeExoPlayer)
         },
-        onHttpBadStatus = { _, _ ->
-            tryAdvanceFallbackOrQuality(true)
+        onHttpBadStatus = { statusCode, _ ->
+            tryAdvanceFallbackOrQuality(true, statusCode)
         },
-        onError = { title, details ->
+        onError = { errTitle, details ->
             isBuffering = false
-            val isParsingOrFormatFailure = title.contains("PARSING", ignoreCase = true) ||
-                title.contains("UNRECOGNIZED", ignoreCase = true) ||
+            val isParsingOrFormatFailure = errTitle.contains("PARSING", ignoreCase = true) ||
+                errTitle.contains("UNRECOGNIZED", ignoreCase = true) ||
                 details.contains("UnrecognizedInputFormat", ignoreCase = true) ||
                 details.contains("None of the available extractors", ignoreCase = true)
-            if (isParsingOrFormatFailure && tryAdvanceFallbackOrQuality(true)) {
+            val isTransientNetworkFailure = errTitle.contains("TIMEOUT", ignoreCase = true) ||
+                errTitle.contains("NETWORK", ignoreCase = true) ||
+                errTitle.contains("CONNECTION", ignoreCase = true) ||
+                errTitle.contains("IO_", ignoreCase = true) ||
+                details.contains("timeout", ignoreCase = true) ||
+                details.contains("Unable to connect", ignoreCase = true)
+            if ((isParsingOrFormatFailure || isTransientNetworkFailure) &&
+                tryAdvanceFallbackOrQuality(true, null)
+            ) {
                 return@BindPlayerStateListener
             }
             if (activeQualityIndex < qualities.lastIndex &&
-                (title.contains("Codec", ignoreCase = true) || title.contains("Decoder", ignoreCase = true) || title.contains("Limits", ignoreCase = true) || title.contains("Unsupported", ignoreCase = true))
+                (errTitle.contains("Codec", ignoreCase = true) || errTitle.contains("Decoder", ignoreCase = true) || errTitle.contains("Limits", ignoreCase = true) || errTitle.contains("Unsupported", ignoreCase = true))
             ) {
                 val nextIdx = activeQualityIndex + 1
                 val nextQuality = qualities[nextIdx]
@@ -553,7 +595,7 @@ fun CoreMediaPlayer(
                 Toast.makeText(context, "$currentQualityLabel exceeds hardware, trying ${nextQuality.quality}...", Toast.LENGTH_SHORT).show()
                 activeQualityIndex = nextIdx
             } else {
-                errorMessage = title
+                errorMessage = errTitle
                 errorDetails = details
             }
         },
@@ -604,7 +646,7 @@ fun CoreMediaPlayer(
         onDurationChanged = { duration = it },
         onPositionChanged = { currentPos = it },
         onError = { errTitle, details ->
-            if (!tryAdvanceFallbackOrQuality(false)) {
+            if (!tryAdvanceFallbackOrQuality(false, null)) {
                 isBuffering = false
                 errorMessage = errTitle
                 errorDetails = details
@@ -949,7 +991,7 @@ fun CoreMediaPlayer(
                     com.example.network.VideoResolvers.invalidatePornhubCache(
                         primaryQuality?.sourcePageUrl ?: primaryQuality?.url
                     )
-                    PlayerSessionTracker.clearSession(activeExoPlayer)
+                    playerSession.resetRetryBudget()
                     activeFallbackIndex = -1
                     httpForceRefreshCount = 0
                     val customRefresh = currentOnRefreshStream
@@ -1076,6 +1118,9 @@ fun CoreMediaPlayer(
                         }
                     }
                     playerSession.selectedQualityUrl = targetQuality.url
+                    playerSession.selectedQualityLabel = targetQuality.quality
+                    playerSession.selectedQualityHeight = targetQuality.height
+                    playerSession.selectedQualityIsAuto = targetQuality.isAuto
                     activeQualityIndex = newIndex
                     if (isFullscreen && targetQuality.quality.contains("vr", ignoreCase = true)) {
                         isVrMode = true

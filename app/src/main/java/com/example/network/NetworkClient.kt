@@ -43,6 +43,15 @@ object NetworkClient {
         }
     }
 
+    private val mediaDispatcher: Dispatcher by lazy {
+        Dispatcher().apply {
+            maxRequests = 32
+            maxRequestsPerHost = 12
+        }
+    }
+
+    private val mediaConnectionPool = ConnectionPool(10, 2, TimeUnit.MINUTES)
+
     val ipv4FirstDns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
             val all = Dns.SYSTEM.lookup(hostname)
@@ -401,19 +410,36 @@ object NetworkClient {
     }
 
     /**
-     * Dedicated streaming HTTP client for ExoPlayer and stream reachability probing.
-     * Shares ipv4FirstDns and the connection pool with okHttpClient so IP-bound signed CDN tokens
-     * (such as Pornhub `ipa=` HLS/MP4 URLs) always connect over the exact same IP family & TLS stack,
-     * while avoiding HTML-navigation headers (e.g. Sec-Fetch-Dest: document) on binary media requests.
+     * Dedicated streaming HTTP client for ExoPlayer.
+     * Uses an isolated dispatcher & connection pool so live HLS segments/playlists
+     * never contend with image thumbnails, HTML scraping, or downloads.
      */
     val mediaHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .dispatcher(defaultDispatcher)
+            .dispatcher(mediaDispatcher)
             .dns(ipv4FirstDns)
-            .connectionPool(sharedConnectionPool)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
+            .connectionPool(mediaConnectionPool)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(18, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    /**
+     * Fast low-timeout client used solely for probing candidate live HLS master playlists
+     * so dead or geo-blocked edge URLs fail fast instead of stalling stream startup.
+     */
+    val mediaProbeClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dispatcher(mediaDispatcher)
+            .dns(ipv4FirstDns)
+            .connectionPool(mediaConnectionPool)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(7, TimeUnit.SECONDS)
+            .writeTimeout(6, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)

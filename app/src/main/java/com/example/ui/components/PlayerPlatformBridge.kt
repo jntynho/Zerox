@@ -281,6 +281,7 @@ fun BindPlayerStateListener(
                 val isPlaying = player.isPlaying
 
                 if (state == Player.STATE_READY) {
+                    PlayerSessionTracker.getOrCreate(player).resetRetryBudget()
                     currentOnClearError()
                 }
                 currentOnStateChanged(isBuffering, isPlaying, dur)
@@ -400,6 +401,11 @@ class PlayerSessionState {
     @Volatile var lastSubtitleUrls: List<String> = emptyList()
     @Volatile var translatedArabicTrack: com.example.network.SubtitleTrack? = null
     @Volatile var selectedQualityUrl: String? = null
+    @Volatile var selectedQualityLabel: String? = null
+    @Volatile var selectedQualityHeight: Int = 0
+    @Volatile var selectedQualityIsAuto: Boolean = false
+    @Volatile var liveSourceRefreshAttempts: Int = 0
+    @Volatile var lastLiveRefreshAttemptMs: Long = 0L
     @Volatile var hasUserSelectedSubtitle: Boolean = false
     @Volatile var selectedSubtitleIndex: Int = -1
     @Volatile var subtitleScale: Float = 1.0f
@@ -417,8 +423,16 @@ class PlayerSessionState {
         lastSubtitleUrls = emptyList()
         translatedArabicTrack = null
         selectedQualityUrl = null
+        selectedQualityLabel = null
+        selectedQualityHeight = 0
+        selectedQualityIsAuto = false
         hasUserSelectedSubtitle = false
         selectedSubtitleIndex = -1
+    }
+
+    fun resetRetryBudget() {
+        liveSourceRefreshAttempts = 0
+        lastLiveRefreshAttemptMs = 0L
     }
 }
 
@@ -730,19 +744,19 @@ fun PreparePlayerMediaSource(
             }
 
             val finalHeaders = activeHeaders + resolvedStreamHeaders
+            val isLiveStream = OkHttpMediaDataSource.isLiveStreamUrl(
+                url = streamUrl,
+                isLiveHint = quality.isLive
+            ) || resolvedFormatHint.equals("RTSP", ignoreCase = true)
             val mediaSource = PlayerFactory.buildMediaSource(
                 context,
                 streamUrl,
                 finalHeaders,
                 formatHint = resolvedFormatHint,
                 subtitles = subtitles,
-                defaultSubtitleIndex = defaultSubIdx
+                defaultSubtitleIndex = defaultSubIdx,
+                isLive = isLiveStream
             )
-            val isLiveStream = streamUrl.contains("cb_live_", ignoreCase = true) ||
-                streamUrl.contains("llhls.m3u8", ignoreCase = true) ||
-                streamUrl.startsWith("rtsp://", ignoreCase = true) ||
-                streamUrl.startsWith("rtsps://", ignoreCase = true) ||
-                resolvedFormatHint.equals("RTSP", ignoreCase = true)
             val currentPosMs = player.currentPosition.coerceAtLeast(0L)
             val wasFirstLoad = isFirstLoad
             val resumePosition = if (isLiveStream) {

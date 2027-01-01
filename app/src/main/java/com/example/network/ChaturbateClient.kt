@@ -43,23 +43,54 @@ object ChaturbateClient {
     private val client: OkHttpClient
         get() = NetworkClient.okHttpClient
 
-    fun defaultHeaders(referer: String = FEMALE_CAMS_URL): Map<String, String> = mapOf(
+    fun defaultHeaders(
+        referer: String = FEMALE_CAMS_URL,
+        targetUrl: String? = null
+    ): Map<String, String> {
+        val ua = NetworkClient.DEFAULT_BROWSER_UA
+        val chromeMajor = Regex("""Chrome/(\d+)""").find(ua)?.groupValues?.getOrNull(1) ?: "128"
+        val isAndroid = ua.contains("Android", ignoreCase = true)
+        val targetHost = targetUrl?.toHttpUrlOrNull()?.host?.lowercase(Locale.US)
+        val originHost = BASE_URL.toHttpUrlOrNull()?.host?.lowercase(Locale.US)
+        val secFetchSite = when {
+            targetHost != null && originHost != null && targetHost == originHost -> "same-origin"
+            targetHost != null && originHost != null &&
+                (targetHost.endsWith(".$originHost") || originHost.endsWith(".$targetHost")) -> "same-site"
+            else -> "cross-site"
+        }
+        return mapOf(
+            "User-Agent" to ua,
+            "Accept" to "*/*",
+            "Referer" to referer,
+            "Origin" to BASE_URL,
+            "Accept-Language" to "en-US,en;q=0.9",
+            "Sec-Ch-Ua" to "\"Chromium\";v=\"$chromeMajor\", \"Not;A=Brand\";v=\"24\", \"Google Chrome\";v=\"$chromeMajor\"",
+            "Sec-Ch-Ua-Mobile" to if (isAndroid) "?1" else "?0",
+            "Sec-Ch-Ua-Platform" to if (isAndroid) "\"Android\"" else "\"Windows\"",
+            "Sec-Fetch-Dest" to "empty",
+            "Sec-Fetch-Mode" to "cors",
+            "Sec-Fetch-Site" to secFetchSite
+        )
+    }
+
+    private fun minimalProbeHeaders(): Map<String, String> = mapOf(
         "User-Agent" to NetworkClient.DEFAULT_BROWSER_UA,
         "Accept" to "*/*",
-        "Referer" to referer,
-        "Origin" to BASE_URL,
-        "Accept-Language" to "en-US,en;q=0.9",
-        "Sec-Ch-Ua" to "\"Chromium\";v=\"128\", \"Not;A=Brand\";v=\"24\", \"Google Chrome\";v=\"128\"",
-        "Sec-Ch-Ua-Mobile" to "?0",
-        "Sec-Ch-Ua-Platform" to "\"Windows\"",
-        "Sec-Fetch-Dest" to "empty",
-        "Sec-Fetch-Mode" to "cors",
-        "Sec-Fetch-Site" to "cross-site"
+        "Accept-Language" to "en-US,en;q=0.9"
+    )
+
+    private data class ChatContextOutcome(
+        val json: JSONObject? = null,
+        val statusCode: Int = 0,
+        val errorMessage: String? = null
     )
 
     private data class PlaylistProbeResult(
         val statusCode: Int,
-        val body: String
+        val body: String,
+        val finalUrl: String = "",
+        val headers: Map<String, String> = emptyMap(),
+        val errorMessage: String? = null
     ) {
         val isValidM3u8: Boolean
             get() = statusCode in 200..299 && body.trimStart().startsWith("#EXTM3U")
@@ -463,34 +494,176 @@ object ChaturbateClient {
                 val roomUrl = "$BASE_URL/$username/"
                 val roomHeaders = defaultHeaders(referer = roomUrl)
                 val rootHeaders = defaultHeaders(referer = "$BASE_URL/")
+                val plainHeaders = minimalProbeHeaders()
 
-                val ctx = fetchChatVideoContext(username)
-                val htmlDossier = if (ctx == null || ctx.optString("hls_source").isBlank()) {
-                    fetchInitialRoomDossier(roomUrl)
-                } else {
-                    null
-                }
+                val ctxOutcome = fetchChatVideoContextOutcome(username)
+                val ctx = ctxOutcome.json
+                var htmlDossier: JSONObject? = null
+                var fetchedDossier = false
 
                 val ctxHls = unescapeJsonUrl(ctx?.optString("hls_source").orEmpty())
-                val dossierHls = unescapeJsonUrl(htmlDossier?.optString("hls_source").orEmpty())
-
                 val rawCandidates = linkedSetOf<String>()
                 if (ctxHls.isNotBlank()) rawCandidates.add(ctxHls)
-                if (dossierHls.isNotBlank()) rawCandidates.add(dossierHls)
 
-                var fetchedEdgeAjax = false
-                if (rawCandidates.isEmpty()) {
-                    fetchedEdgeAjax = true
-                    val csrfToken = extractCsrfToken(roomUrl)
-                    val ajaxUrl = unescapeJsonUrl(fetchEdgeHlsUrlAjax(username, roomUrl, csrfToken))
-                    if (ajaxUrl.isNotBlank()) rawCandidates.add(ajaxUrl)
+                var resolvedMasterUrl = ""
+                var winningHeaders = roomHeaders
+                var variants: List<ChaturbateQualityVariant> = emptyList()
+                val attemptedUrls = linkedSetOf<String>()
+                val allExpandedCandidates = linkedSetOf<String>()
+                var lastProbeStatus = 0
+                var lastProbeError: String? = null
+
+                suspend fun tryResolveFrom(baseUrls: Collection<String>): Boolean {
+                    val toProbe = baseUrls
+                        .flatMap { buildPlaylistCandidates(it) }
+                        .distinct()
+                        .filter { candidate ->
+                            allExpandedCandidates.add(candidate)
+                            attemptedUrls.add(candidate)
+                        }
+                    if (toProbe.isEmpty()) return false
+
+                    // Probe candidate URLs in parallel (bounded by mediaProbeClient 6s/7s timeouts)
+                    // so dead/blocked edge hosts fail quickly instead of stalling startup sequentially.
+                    val primaryProbes = coroutineScope {
+                        toProbe.map { candidate ->
+                            val hdrs = defaultHeaders(referer = roomUrl, targetUrl = candidate)
+                            async {
+                                candidate to probeMasterPlaylist(candidate, hdrs)
+                            }
+                        }.awaitAll()
+                    }
+
+                    // Prefer exact candidate order (original URL first, then playlist.m3u8, sfm4s, llhls)
+                    for ((candidate, probe) in primaryProbes) {
+                        if (probe.isValidM3u8) {
+                            val effectiveUrl = probe.finalUrl.ifBlank { candidate }
+                            val parsed = parseHlsMasterPlaylist(effectiveUrl, probe.body)
+                            if (parsed.isNotEmpty()) {
+                                resolvedMasterUrl = effectiveUrl
+                                winningHeaders = probe.headers.ifEmpty { roomHeaders }
+                                variants = parsed
+                                return true
+                            }
+                        } else {
+                            if (probe.statusCode > 0) lastProbeStatus = probe.statusCode
+                            if (!probe.errorMessage.isNullOrBlank()) lastProbeError = probe.errorMessage
+                        }
+                    }
+
+                    // Retry 401/403 candidates with root Referer, then minimal non-CORS headers
+                    val authRejected = primaryProbes
+                        .filter { it.second.statusCode == 403 || it.second.statusCode == 401 }
+                        .map { it.first }
+
+                    if (authRejected.isNotEmpty()) {
+                        val rootProbes = coroutineScope {
+                            authRejected.map { candidate ->
+                                val hdrs = defaultHeaders(referer = "$BASE_URL/", targetUrl = candidate)
+                                async { candidate to probeMasterPlaylist(candidate, hdrs) }
+                            }.awaitAll()
+                        }
+                        for ((candidate, probe) in rootProbes) {
+                            if (probe.isValidM3u8) {
+                                val effectiveUrl = probe.finalUrl.ifBlank { candidate }
+                                val parsed = parseHlsMasterPlaylist(effectiveUrl, probe.body)
+                                if (parsed.isNotEmpty()) {
+                                    resolvedMasterUrl = effectiveUrl
+                                    winningHeaders = probe.headers.ifEmpty { rootHeaders }
+                                    variants = parsed
+                                    return true
+                                }
+                            } else if (probe.statusCode > 0) {
+                                lastProbeStatus = probe.statusCode
+                            }
+                        }
+
+                        val stillRejected = rootProbes
+                            .filter { it.second.statusCode == 403 || it.second.statusCode == 401 }
+                            .map { it.first }
+                        if (stillRejected.isNotEmpty()) {
+                            val minimalProbes = coroutineScope {
+                                stillRejected.map { candidate ->
+                                    async { candidate to probeMasterPlaylist(candidate, plainHeaders) }
+                                }.awaitAll()
+                            }
+                            for ((candidate, probe) in minimalProbes) {
+                                if (probe.isValidM3u8) {
+                                    val effectiveUrl = probe.finalUrl.ifBlank { candidate }
+                                    val parsed = parseHlsMasterPlaylist(effectiveUrl, probe.body)
+                                    if (parsed.isNotEmpty()) {
+                                        resolvedMasterUrl = effectiveUrl
+                                        winningHeaders = plainHeaders
+                                        variants = parsed
+                                        return true
+                                    }
+                                } else if (probe.statusCode > 0) {
+                                    lastProbeStatus = probe.statusCode
+                                }
+                            }
+                        }
+                    }
+
+                    return false
+                }
+
+                // 1. Try chatvideocontext HLS first (fastest path)
+                var resolved = if (rawCandidates.isNotEmpty()) {
+                    tryResolveFrom(rawCandidates)
+                } else false
+
+                // 2. If missing OR failed probing, ALWAYS fetch room HTML dossier
+                //    (provides fresh hls_source AND populates csrftoken cookie for AJAX fallback)
+                if (!resolved) {
+                    fetchedDossier = true
+                    htmlDossier = fetchInitialRoomDossier(roomUrl)
+                    val dossierHls = unescapeJsonUrl(htmlDossier?.optString("hls_source").orEmpty())
+                    if (dossierHls.isNotBlank() && rawCandidates.add(dossierHls)) {
+                        resolved = tryResolveFrom(listOf(dossierHls))
+                    }
+                }
+
+                // 3. Last-resort fallback: POST /get_edge_hls_url_ajax/ using populated csrftoken cookie
+                if (!resolved) {
+                    val roomStatusHint = ctx?.optString("room_status").orEmpty()
+                        .ifBlank { htmlDossier?.optString("room_status").orEmpty() }
+                        .lowercase(Locale.US)
+                    val knownOfflineOrPrivate = roomStatusHint in NON_PUBLIC_STATUSES
+                    if (!knownOfflineOrPrivate) {
+                        if (!fetchedDossier && extractCsrfToken(roomUrl).isNullOrBlank()) {
+                            fetchInitialRoomDossier(roomUrl)
+                        }
+                        val csrfToken = extractCsrfToken(roomUrl)
+                        val freshAjaxUrl = unescapeJsonUrl(fetchEdgeHlsUrlAjax(username, roomUrl, csrfToken))
+                        if (freshAjaxUrl.isNotBlank()) {
+                            rawCandidates.add(freshAjaxUrl)
+                            resolved = tryResolveFrom(listOf(freshAjaxUrl))
+                        }
+                    }
                 }
 
                 val roomStatus = ctx?.optString("room_status").orEmpty()
                     .ifBlank { htmlDossier?.optString("room_status").orEmpty() }
-                    .ifBlank { if (rawCandidates.isNotEmpty()) "public" else "offline" }
+                    .ifBlank { if (resolved || rawCandidates.isNotEmpty()) "public" else "offline" }
                     .lowercase(Locale.US)
-                val isOnline = isPubliclyWatchable(roomStatus, rawCandidates.isNotEmpty())
+                val isOnline = isPubliclyWatchable(roomStatus, resolved || rawCandidates.isNotEmpty())
+
+                // Distinguish blocked/rate-limited API responses from genuinely offline rooms
+                if (!resolved && isOnline) {
+                    val reason = when (lastProbeStatus) {
+                        401, 403 -> "Stream access denied (HTTP $lastProbeStatus)"
+                        404, 410 -> "Stream playlist expired or unavailable (HTTP $lastProbeStatus)"
+                        429 -> "Rate limited by stream server (HTTP 429)"
+                        in 500..599 -> "Stream server error (HTTP $lastProbeStatus)"
+                        else -> lastProbeError?.takeIf { it.isNotBlank() }
+                            ?: "Could not reach live HLS playlist"
+                    }
+                    throw IllegalStateException(reason)
+                }
+
+                if (!resolved && ctx == null && htmlDossier == null && ctxOutcome.statusCode in listOf(403, 429)) {
+                    throw IllegalStateException("Chaturbate temporarily blocked the request (HTTP ${ctxOutcome.statusCode})")
+                }
 
                 val topic = cleanHtmlText(
                     ctx?.optString("room_title").orEmpty()
@@ -500,52 +673,6 @@ object ChaturbateClient {
                 val viewerCount = ctx?.optInt("num_viewers", -1)?.takeIf { it >= 0 }
                     ?: ctx?.optInt("num_users", -1)?.takeIf { it >= 0 }
                     ?: room.viewerCount
-
-                var resolvedMasterUrl = ""
-                var winningHeaders = roomHeaders
-                var variants: List<ChaturbateQualityVariant> = emptyList()
-                val attemptedUrls = linkedSetOf<String>()
-                val allExpandedCandidates = linkedSetOf<String>()
-
-                fun tryResolveFrom(baseUrls: Collection<String>): Boolean {
-                    for (raw in baseUrls) {
-                        for (candidate in buildPlaylistCandidates(raw)) {
-                            allExpandedCandidates.add(candidate)
-                            if (!attemptedUrls.add(candidate)) continue
-
-                            val roomProbe = probeMasterPlaylist(candidate, roomHeaders)
-                            if (roomProbe.isValidM3u8) {
-                                resolvedMasterUrl = candidate
-                                winningHeaders = roomHeaders
-                                variants = parseHlsMasterPlaylist(candidate, roomProbe.body)
-                                return true
-                            }
-
-                            if (roomProbe.statusCode == 403 || roomProbe.statusCode == 401) {
-                                val rootProbe = probeMasterPlaylist(candidate, rootHeaders)
-                                if (rootProbe.isValidM3u8) {
-                                    resolvedMasterUrl = candidate
-                                    winningHeaders = rootHeaders
-                                    variants = parseHlsMasterPlaylist(candidate, rootProbe.body)
-                                    return true
-                                }
-                            }
-                        }
-                    }
-                    return false
-                }
-
-                if (isOnline) {
-                    val resolvedInitial = tryResolveFrom(rawCandidates)
-                    if (!resolvedInitial && !fetchedEdgeAjax) {
-                        val csrfToken = extractCsrfToken(roomUrl)
-                        val freshAjaxUrl = unescapeJsonUrl(fetchEdgeHlsUrlAjax(username, roomUrl, csrfToken))
-                        if (freshAjaxUrl.isNotBlank()) {
-                            rawCandidates.add(freshAjaxUrl)
-                            tryResolveFrom(listOf(freshAjaxUrl))
-                        }
-                    }
-                }
 
                 val fallbackUrls = allExpandedCandidates
                     .filter { it.isNotBlank() && it != resolvedMasterUrl }
@@ -577,25 +704,41 @@ object ChaturbateClient {
         }
 
     private fun fetchChatVideoContext(username: String): JSONObject? =
-        fetchChatVideoContextResult(username).getOrNull()
+        fetchChatVideoContextOutcome(username).json
 
-    private fun fetchChatVideoContextResult(username: String): Result<JSONObject?> = runCatching {
-        val req = Request.Builder()
-            .url("$CHAT_CONTEXT_API$username/")
-            .header("User-Agent", NetworkClient.DEFAULT_BROWSER_UA)
-            .header("Accept", "application/json, text/plain, */*")
-            .header("Referer", "$BASE_URL/$username/")
-            .header("X-Requested-With", "XMLHttpRequest")
-            .build()
-        client.newCall(req).execute().use { resp ->
-            if (resp.code == 404 || resp.code == 403 || resp.code == 410) {
-                return@use null
+    private fun fetchChatVideoContextResult(username: String): Result<JSONObject?> {
+        val outcome = fetchChatVideoContextOutcome(username)
+        return when {
+            outcome.json != null -> Result.success(outcome.json)
+            outcome.statusCode == 404 || outcome.statusCode == 410 -> Result.success(null)
+            outcome.statusCode in 200..299 -> Result.success(null)
+            else -> Result.failure(IllegalStateException(outcome.errorMessage ?: "HTTP ${outcome.statusCode}"))
+        }
+    }
+
+    private fun fetchChatVideoContextOutcome(username: String): ChatContextOutcome {
+        return try {
+            val req = Request.Builder()
+                .url("$CHAT_CONTEXT_API$username/")
+                .header("User-Agent", NetworkClient.DEFAULT_BROWSER_UA)
+                .header("Accept", "application/json, text/plain, */*")
+                .header("Referer", "$BASE_URL/$username/")
+                .header("X-Requested-With", "XMLHttpRequest")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return@use ChatContextOutcome(
+                        json = null,
+                        statusCode = resp.code,
+                        errorMessage = "HTTP ${resp.code}"
+                    )
+                }
+                val body = resp.body?.string().orEmpty()
+                val json = if (body.trimStart().startsWith("{")) runCatching { JSONObject(body) }.getOrNull() else null
+                ChatContextOutcome(json = json, statusCode = resp.code)
             }
-            if (!resp.isSuccessful) {
-                throw IllegalStateException("HTTP ${resp.code}")
-            }
-            val body = resp.body?.string().orEmpty()
-            if (body.trimStart().startsWith("{")) JSONObject(body) else null
+        } catch (e: Exception) {
+            ChatContextOutcome(json = null, statusCode = -1, errorMessage = e.message)
         }
     }
 
@@ -610,12 +753,74 @@ object ChaturbateClient {
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null
                 val html = resp.body?.string().orEmpty()
-                val match = Regex("""initialRoomDossier\s*=\s*"([^"]+)"""").find(html)
-                    ?: return null
-                val unescaped = decodeUnicodeEscapes(match.groupValues[1])
-                JSONObject(unescaped)
+                val rawJsonLiteral = extractInitialRoomDossierJson(html) ?: return null
+                JSONObject(rawJsonLiteral)
             }
         }.getOrNull()
+    }
+
+    /**
+     * Safely extracts `window.initialRoomDossier` whether embedded as:
+     * - a double-quoted JS string literal containing `\"` escapes
+     * - a single-quoted JS string literal containing `\'` escapes
+     * - `JSON.parse("...")` / `JSON.parse('...')`
+     * - a raw JS JSON object literal
+     */
+    private fun extractInitialRoomDossierJson(html: String): String? {
+        val markerMatch = Regex("""initialRoomDossier\s*=\s*(?:JSON\.parse\s*\(\s*)?""").find(html)
+            ?: return null
+        var idx = markerMatch.range.last + 1
+        while (idx < html.length && html[idx].isWhitespace()) idx++
+        if (idx >= html.length) return null
+
+        val first = html[idx]
+        if (first == '"' || first == '\'') {
+            val quote = first
+            val sb = StringBuilder()
+            idx++
+            while (idx < html.length) {
+                val ch = html[idx]
+                if (ch == '\\' && idx + 1 < html.length) {
+                    sb.append(ch)
+                    sb.append(html[idx + 1])
+                    idx += 2
+                    continue
+                }
+                if (ch == quote) break
+                sb.append(ch)
+                idx++
+            }
+            val unescaped = decodeUnicodeEscapes(sb.toString()).trim()
+            return unescaped.takeIf { it.startsWith("{") }
+        } else if (first == '{') {
+            var depth = 0
+            var inStr = false
+            var strQuote = '"'
+            val start = idx
+            while (idx < html.length) {
+                val ch = html[idx]
+                if (inStr) {
+                    if (ch == '\\' && idx + 1 < html.length) {
+                        idx += 2
+                        continue
+                    }
+                    if (ch == strQuote) inStr = false
+                } else {
+                    when (ch) {
+                        '"', '\'' -> { inStr = true; strQuote = ch }
+                        '{' -> depth++
+                        '}' -> {
+                            depth--
+                            if (depth == 0) {
+                                return html.substring(start, idx + 1)
+                            }
+                        }
+                    }
+                }
+                idx++
+            }
+        }
+        return null
     }
 
     private fun extractCsrfToken(roomUrl: String): String? {
@@ -653,17 +858,23 @@ object ChaturbateClient {
     private fun buildPlaylistCandidates(rawUrl: String): List<String> {
         val clean = unescapeJsonUrl(rawUrl)
         if (clean.isBlank()) return emptyList()
-        val list = mutableListOf(clean)
-        val lower = clean.lowercase(Locale.US)
-        when {
-            lower.contains("/playlist_sfm4s.m3u8") -> {
-                list.add(clean.replace(Regex("/playlist_sfm4s\\.m3u8", RegexOption.IGNORE_CASE), "/playlist.m3u8"))
-            }
-            lower.contains("/llhls.m3u8") -> {
-                list.add(clean.replace(Regex("/llhls\\.m3u8", RegexOption.IGNORE_CASE), "/playlist.m3u8"))
+        val list = linkedSetOf(clean)
+        val querySuffix = if (clean.contains("?")) "?${clean.substringAfter("?")}" else ""
+        val basePart = clean.substringBefore("?")
+        val lower = basePart.lowercase(Locale.US)
+        val variantsToTry = listOf("/playlist.m3u8", "/playlist_sfm4s.m3u8", "/llhls.m3u8")
+        val matchedSuffix = variantsToTry.firstOrNull { lower.endsWith(it) }
+            ?: variantsToTry.firstOrNull { lower.contains(it) }
+
+        if (matchedSuffix != null) {
+            val suffixRegex = Regex(Regex.escape(matchedSuffix), RegexOption.IGNORE_CASE)
+            for (alt in variantsToTry) {
+                if (!alt.equals(matchedSuffix, ignoreCase = true)) {
+                    list.add(basePart.replace(suffixRegex, alt) + querySuffix)
+                }
             }
         }
-        return list.distinct()
+        return list.toList()
     }
 
     private fun probeMasterPlaylist(
@@ -677,18 +888,35 @@ object ChaturbateClient {
         )
         val reqBuilder = Request.Builder().url(masterUrl)
         effectiveHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
-        return runCatching {
-            NetworkClient.mediaHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+        return try {
+            NetworkClient.mediaProbeClient.newCall(reqBuilder.build()).execute().use { resp ->
+                val finalUrl = resp.request.url.toString()
                 val body = if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
-                PlaylistProbeResult(statusCode = resp.code, body = body)
+                PlaylistProbeResult(
+                    statusCode = resp.code,
+                    body = body,
+                    finalUrl = finalUrl,
+                    headers = effectiveHeaders
+                )
             }
-        }.getOrDefault(PlaylistProbeResult(statusCode = -1, body = ""))
+        } catch (e: Exception) {
+            PlaylistProbeResult(
+                statusCode = -1,
+                body = "",
+                finalUrl = masterUrl,
+                headers = effectiveHeaders,
+                errorMessage = e.message
+            )
+        }
     }
 
     private fun parseHlsMasterPlaylist(
         masterUrl: String,
         playlistText: String
     ): List<ChaturbateQualityVariant> {
+        val trimmed = playlistText.trimStart()
+        if (!trimmed.startsWith("#EXTM3U")) return emptyList()
+
         val results = mutableListOf(
             ChaturbateQualityVariant(
                 id = "auto",
@@ -698,25 +926,34 @@ object ChaturbateClient {
             )
         )
 
-        if (playlistText.isBlank()) return results
-
         val baseHttpUrl = masterUrl.toHttpUrlOrNull()
         val lines = playlistText.lineSequence().map { it.trim() }.toList()
         val parsedVariants = mutableListOf<ChaturbateQualityVariant>()
+        val peakBandwidthRegex = Regex("""(?<![A-Z-])BANDWIDTH\s*=\s*(\d+)""", RegexOption.IGNORE_CASE)
+        val avgBandwidthRegex = Regex("""AVERAGE-BANDWIDTH\s*=\s*(\d+)""", RegexOption.IGNORE_CASE)
+        val resRegex = Regex("""RESOLUTION\s*=\s*(\d+)x(\d+)""", RegexOption.IGNORE_CASE)
+        val fpsRegex = Regex("""FRAME-RATE\s*=\s*([\d.]+)""", RegexOption.IGNORE_CASE)
+        val codecsRegex = Regex("""CODECS\s*=\s*(?:"([^"]+)"|([^,\s]+))""", RegexOption.IGNORE_CASE)
+        val nameRegex = Regex("""NAME\s*=\s*(?:"([^"]+)"|([^,\s]+))""", RegexOption.IGNORE_CASE)
+
         var i = 0
         while (i < lines.size) {
             val line = lines[i]
-            if (line.startsWith("#EXT-X-STREAM-INF:")) {
-                val attrs = line.removePrefix("#EXT-X-STREAM-INF:")
-                val bandwidth = Regex("""(?:AVERAGE-)?BANDWIDTH=(\d+)""").findAll(attrs)
-                    .mapNotNull { it.groupValues[1].toLongOrNull() }
-                    .maxOrNull() ?: 0L
-                val resolutionMatch = Regex("""RESOLUTION=(\d+)x(\d+)""").find(attrs)
-                val width = resolutionMatch?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                val height = resolutionMatch?.groupValues?.get(2)?.toIntOrNull() ?: 0
-                val fps = Regex("""FRAME-RATE=([\d.]+)""").find(attrs)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
-                val codecs = Regex("""CODECS="([^"]+)"""").find(attrs)?.groupValues?.get(1).orEmpty()
-                val nameAttr = Regex("""NAME="([^"]+)"""").find(attrs)?.groupValues?.get(1).orEmpty()
+            if (line.startsWith("#EXT-X-STREAM-INF:", ignoreCase = true)) {
+                val attrs = line.substringAfter(":")
+                val peakBw = peakBandwidthRegex.find(attrs)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+                val avgBw = avgBandwidthRegex.find(attrs)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+                val bandwidth = if (peakBw > 0L) peakBw else avgBw
+                val resolutionMatch = resRegex.find(attrs)
+                val width = resolutionMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                val height = resolutionMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+                val fps = fpsRegex.find(attrs)?.groupValues?.getOrNull(1)?.toFloatOrNull() ?: 0f
+                val codecsMatch = codecsRegex.find(attrs)
+                val codecs = (codecsMatch?.groupValues?.getOrNull(1).orEmpty()
+                    .ifBlank { codecsMatch?.groupValues?.getOrNull(2).orEmpty() }).trim()
+                val nameMatch = nameRegex.find(attrs)
+                val nameAttr = (nameMatch?.groupValues?.getOrNull(1).orEmpty()
+                    .ifBlank { nameMatch?.groupValues?.getOrNull(2).orEmpty() }).trim()
 
                 var nextUri = ""
                 var j = i + 1
@@ -730,14 +967,27 @@ object ChaturbateClient {
                 }
                 i = j
 
-                if (nextUri.isNotBlank()) {
-                    val resolvedUrl = if (nextUri.startsWith("http://") || nextUri.startsWith("https://")) {
+                // Skip audio-only renditions when listing video stream qualities
+                val isAudioOnly = height == 0 && width == 0 &&
+                    codecs.isNotBlank() &&
+                    !codecs.contains("avc", ignoreCase = true) &&
+                    !codecs.contains("hvc", ignoreCase = true) &&
+                    !codecs.contains("hev", ignoreCase = true) &&
+                    !codecs.contains("av01", ignoreCase = true) &&
+                    !codecs.contains("vp", ignoreCase = true) &&
+                    codecs.startsWith("mp4a", ignoreCase = true)
+
+                if (nextUri.isNotBlank() && !isAudioOnly) {
+                    val resolvedUrl = if (nextUri.startsWith("http://", ignoreCase = true) ||
+                        nextUri.startsWith("https://", ignoreCase = true)
+                    ) {
                         nextUri
                     } else {
                         baseHttpUrl?.resolve(nextUri)?.toString() ?: nextUri
                     }
                     val label = buildQualityLabel(nameAttr, height, fps, bandwidth)
-                    val uniqueId = "${width}x${height}_${fps}_${bandwidth}_${parsedVariants.size}"
+                    val stableCodecKey = codecShortLabel(codecs).lowercase(Locale.US)
+                    val uniqueId = "${width}x${height}_${fps.toInt()}_${bandwidth}_$stableCodecKey"
                     parsedVariants.add(
                         ChaturbateQualityVariant(
                             id = uniqueId,
@@ -756,8 +1006,18 @@ object ChaturbateClient {
             i++
         }
 
+        // If the server returned a direct media playlist (#EXTINF / #EXT-X-TARGETDURATION)
+        // with no master #EXT-X-STREAM-INF tags, return Auto cleanly so playback still starts.
+        if (parsedVariants.isEmpty()) {
+            val isMediaPlaylist = lines.any {
+                it.startsWith("#EXTINF:", ignoreCase = true) ||
+                    it.startsWith("#EXT-X-TARGETDURATION:", ignoreCase = true)
+            }
+            return if (isMediaPlaylist) results else emptyList()
+        }
+
         val distinctSorted = parsedVariants
-            .distinctBy { "${it.width}x${it.height}_${it.fps.toInt()}_${it.bandwidthBps}_${it.url}" }
+            .distinctBy { "${it.width}x${it.height}_${it.fps.toInt()}_${it.bandwidthBps}_${it.codecs}_${it.url}" }
             .sortedWith(
                 compareByDescending<ChaturbateQualityVariant> { it.height }
                     .thenByDescending { it.fps }
@@ -765,14 +1025,15 @@ object ChaturbateClient {
             )
 
         val labelCounts = distinctSorted.groupingBy { it.label }.eachCount()
-        val seenLabels = HashMap<String, Int>()
         val finalVariants = distinctSorted.map { variant ->
-            if ((labelCounts[variant.label] ?: 0) > 1 && variant.bandwidthBps > 0L) {
-                val mbps = variant.bandwidthBps / 1000f
-                val suffix = if (mbps >= 1000f) String.format(Locale.US, "%.1fM", mbps / 1000f) else "${mbps.toInt()}k"
-                val count = (seenLabels[variant.label] ?: 0) + 1
-                seenLabels[variant.label] = count
-                variant.copy(label = "${variant.label} ($suffix)")
+            if ((labelCounts[variant.label] ?: 0) > 1) {
+                val codecTag = codecShortLabel(variant.codecs)
+                val bwSuffix = if (variant.bandwidthBps > 0L) {
+                    val kbps = variant.bandwidthBps / 1000f
+                    if (kbps >= 1000f) String.format(Locale.US, "%.1fM", kbps / 1000f) else "${kbps.toInt()}k"
+                } else ""
+                val detail = listOf(bwSuffix, codecTag).filter { it.isNotBlank() }.joinToString(" ")
+                if (detail.isNotBlank()) variant.copy(label = "${variant.label} ($detail)") else variant
             } else {
                 variant
             }
@@ -780,6 +1041,13 @@ object ChaturbateClient {
 
         results.addAll(finalVariants)
         return results
+    }
+
+    private fun codecShortLabel(codecs: String): String = when {
+        codecs.contains("av01", ignoreCase = true) -> "AV1"
+        codecs.contains("hvc1", ignoreCase = true) || codecs.contains("hev1", ignoreCase = true) -> "HEVC"
+        codecs.contains("vp09", ignoreCase = true) || codecs.contains("vp9", ignoreCase = true) -> "VP9"
+        else -> ""
     }
 
     private fun buildQualityLabel(nameAttr: String, height: Int, fps: Float, bandwidthBps: Long): String {
@@ -796,21 +1064,29 @@ object ChaturbateClient {
         return Jsoup.parse(raw).text().replace(Regex("\\s+"), " ").trim()
     }
 
-    private fun unescapeJsonUrl(raw: String): String =
-        raw.replace("\\u002D", "-")
-            .replace("\\u002d", "-")
-            .replace("\\u002F", "/")
-            .replace("\\u002f", "/")
+    private fun unescapeJsonUrl(raw: String): String {
+        if (raw.isBlank()) return ""
+        var s = raw
             .replace("\\/", "/")
-            .trim()
+            .replace("&amp;", "&")
+        s = Regex("""\\u([0-9a-fA-F]{4})""").replace(s) { m ->
+            m.groupValues[1].toIntOrNull(16)?.toChar()?.toString() ?: m.value
+        }
+        return s.trim()
+    }
 
+    /**
+     * Decodes standard JSON/JS string escapes ONLY — intentionally avoids URLDecoder.decode()
+     * so signed HLS query parameters (`+`, `%2F`, `%3D`) and literal `%` in room subjects
+     * are never corrupted.
+     */
     private fun decodeUnicodeEscapes(input: String): String {
         val sb = StringBuilder(input.length)
         var i = 0
         while (i < input.length) {
             val ch = input[i]
             if (ch == '\\' && i + 1 < input.length) {
-                when (val next = input[i + 1]) {
+                when (input[i + 1]) {
                     'u' -> if (i + 5 < input.length) {
                         val hex = input.substring(i + 2, i + 6)
                         val code = hex.toIntOrNull(16)
@@ -821,16 +1097,19 @@ object ChaturbateClient {
                         }
                     }
                     '"' -> { sb.append('"'); i += 2; continue }
+                    '\'' -> { sb.append('\''); i += 2; continue }
                     '\\' -> { sb.append('\\'); i += 2; continue }
                     '/' -> { sb.append('/'); i += 2; continue }
                     'n' -> { sb.append('\n'); i += 2; continue }
                     'r' -> { sb.append('\r'); i += 2; continue }
                     't' -> { sb.append('\t'); i += 2; continue }
+                    'b' -> { sb.append('\b'); i += 2; continue }
+                    'f' -> { sb.append('\u000C'); i += 2; continue }
                 }
             }
             sb.append(ch)
             i++
         }
-        return runCatching { URLDecoder.decode(sb.toString(), "UTF-8") }.getOrDefault(sb.toString())
+        return sb.toString()
     }
 }
