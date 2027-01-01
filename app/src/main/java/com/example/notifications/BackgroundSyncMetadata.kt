@@ -48,6 +48,12 @@ object NotificationSyncMetadata {
     private const val KEY_ONLYHAVEN_NOTIF_ENABLED = "web_notif_onlyhaven_enabled"
     private const val LOW_BATTERY_THRESHOLD_PCT = 15
 
+    const val PAUSE_REASON_BATTERY_SAVER = "battery_saver"
+    const val PAUSE_REASON_DATA_SAVER = "data_saver"
+    const val PAUSE_REASON_LOW_BATTERY = "low_battery"
+
+    private val prefsLock = Any()
+
     private val _state = MutableStateFlow(BackgroundSyncState())
     val state: StateFlow<BackgroundSyncState> = _state.asStateFlow()
 
@@ -106,26 +112,24 @@ object NotificationSyncMetadata {
     fun setSexMexNotificationsEnabled(context: Context, enabled: Boolean) {
         initialize(context)
         val appContext = context.applicationContext
-        _state.update { it.copy(sexMexNotificationsEnabled = enabled) }
-        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_SEXMEX_NOTIF_ENABLED, enabled)
-            .apply()
-        if (enabled) {
-            NotificationSyncScheduler.ensurePeriodicSyncScheduled(appContext)
+        synchronized(prefsLock) {
+            _state.update { it.copy(sexMexNotificationsEnabled = enabled) }
+            appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_SEXMEX_NOTIF_ENABLED, enabled)
+                .apply()
         }
     }
 
     fun setPornhubNotificationsEnabled(context: Context, enabled: Boolean) {
         initialize(context)
         val appContext = context.applicationContext
-        _state.update { it.copy(pornhubNotificationsEnabled = enabled) }
-        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_PORNHUB_NOTIF_ENABLED, enabled)
-            .apply()
-        if (enabled) {
-            NotificationSyncScheduler.ensurePeriodicSyncScheduled(appContext)
+        synchronized(prefsLock) {
+            _state.update { it.copy(pornhubNotificationsEnabled = enabled) }
+            appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_PORNHUB_NOTIF_ENABLED, enabled)
+                .apply()
         }
     }
 
@@ -138,34 +142,30 @@ object NotificationSyncMetadata {
         if (key.isEmpty()) return
         initialize(context)
         val appContext = context.applicationContext
-        var updatedSet: Set<String> = emptySet()
-        _state.update { current ->
-            updatedSet = if (enabled) {
+        synchronized(prefsLock) {
+            val current = _state.value
+            val updatedSet = if (enabled) {
                 current.enabledPornhubCatalogueIds + key
             } else {
                 current.enabledPornhubCatalogueIds - key
             }
-            current.copy(enabledPornhubCatalogueIds = updatedSet)
-        }
-        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_PORNHUB_NOTIF_CATALOG_IDS, encodeIdSet(updatedSet))
-            .apply()
-        if (enabled && _state.value.pornhubNotificationsEnabled) {
-            NotificationSyncScheduler.ensurePeriodicSyncScheduled(appContext)
+            _state.value = current.copy(enabledPornhubCatalogueIds = updatedSet)
+            appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_PORNHUB_NOTIF_CATALOG_IDS, encodeIdSet(updatedSet))
+                .apply()
         }
     }
 
     fun setXhamsterNotificationsEnabled(context: Context, enabled: Boolean) {
         initialize(context)
         val appContext = context.applicationContext
-        _state.update { it.copy(xhamsterNotificationsEnabled = enabled) }
-        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_XHAMSTER_NOTIF_ENABLED, enabled)
-            .apply()
-        if (enabled) {
-            NotificationSyncScheduler.ensurePeriodicSyncScheduled(appContext)
+        synchronized(prefsLock) {
+            _state.update { it.copy(xhamsterNotificationsEnabled = enabled) }
+            appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_XHAMSTER_NOTIF_ENABLED, enabled)
+                .apply()
         }
     }
 
@@ -178,34 +178,30 @@ object NotificationSyncMetadata {
         if (key.isEmpty()) return
         initialize(context)
         val appContext = context.applicationContext
-        var updatedSet: Set<String> = emptySet()
-        _state.update { current ->
-            updatedSet = if (enabled) {
+        synchronized(prefsLock) {
+            val current = _state.value
+            val updatedSet = if (enabled) {
                 current.enabledXhamsterCatalogueIds + key
             } else {
                 current.enabledXhamsterCatalogueIds - key
             }
-            current.copy(enabledXhamsterCatalogueIds = updatedSet)
-        }
-        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_XHAMSTER_NOTIF_CATALOG_IDS, encodeIdSet(updatedSet))
-            .apply()
-        if (enabled && _state.value.xhamsterNotificationsEnabled) {
-            NotificationSyncScheduler.ensurePeriodicSyncScheduled(appContext)
+            _state.value = current.copy(enabledXhamsterCatalogueIds = updatedSet)
+            appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_XHAMSTER_NOTIF_CATALOG_IDS, encodeIdSet(updatedSet))
+                .apply()
         }
     }
 
     fun setOnlyhavenNotificationsEnabled(context: Context, enabled: Boolean) {
         initialize(context)
         val appContext = context.applicationContext
-        _state.update { it.copy(onlyhavenNotificationsEnabled = enabled) }
-        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_ONLYHAVEN_NOTIF_ENABLED, enabled)
-            .apply()
-        if (enabled) {
-            NotificationSyncScheduler.ensurePeriodicSyncScheduled(appContext)
+        synchronized(prefsLock) {
+            _state.update { it.copy(onlyhavenNotificationsEnabled = enabled) }
+            appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_ONLYHAVEN_NOTIF_ENABLED, enabled)
+                .apply()
         }
     }
 
@@ -214,32 +210,30 @@ object NotificationSyncMetadata {
         if (key.isEmpty()) return
         initialize(context)
         val appContext = context.applicationContext
-        val current = _state.value
-        val removeFromPh = key in current.enabledPornhubCatalogueIds
-        val removeFromXh = key in current.enabledXhamsterCatalogueIds
-        val disableSexMex = key.equals(NotificationSyncEngine.SEXMEX_CATALOG_ID, ignoreCase = true) &&
-            current.sexMexNotificationsEnabled
-        if (!removeFromPh && !removeFromXh && !disableSexMex) return
+        synchronized(prefsLock) {
+            val current = _state.value
+            val removeFromPh = key in current.enabledPornhubCatalogueIds
+            val removeFromXh = key in current.enabledXhamsterCatalogueIds
+            val disableSexMex = key.equals(NotificationSyncEngine.SEXMEX_CATALOG_ID, ignoreCase = true) &&
+                current.sexMexNotificationsEnabled
+            if (!removeFromPh && !removeFromXh && !disableSexMex) return
 
-        var nextPh = current.enabledPornhubCatalogueIds
-        var nextXh = current.enabledXhamsterCatalogueIds
-        _state.update { state ->
-            nextPh = if (removeFromPh) state.enabledPornhubCatalogueIds - key else state.enabledPornhubCatalogueIds
-            nextXh = if (removeFromXh) state.enabledXhamsterCatalogueIds - key else state.enabledXhamsterCatalogueIds
-            state.copy(
-                sexMexNotificationsEnabled = if (disableSexMex) false else state.sexMexNotificationsEnabled,
+            val nextPh = if (removeFromPh) current.enabledPornhubCatalogueIds - key else current.enabledPornhubCatalogueIds
+            val nextXh = if (removeFromXh) current.enabledXhamsterCatalogueIds - key else current.enabledXhamsterCatalogueIds
+            _state.value = current.copy(
+                sexMexNotificationsEnabled = if (disableSexMex) false else current.sexMexNotificationsEnabled,
                 enabledPornhubCatalogueIds = nextPh,
                 enabledXhamsterCatalogueIds = nextXh
             )
+            appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .apply {
+                    if (removeFromPh) putString(KEY_PORNHUB_NOTIF_CATALOG_IDS, encodeIdSet(nextPh))
+                    if (removeFromXh) putString(KEY_XHAMSTER_NOTIF_CATALOG_IDS, encodeIdSet(nextXh))
+                    if (disableSexMex) putBoolean(KEY_SEXMEX_NOTIF_ENABLED, false)
+                }
+                .apply()
         }
-        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .apply {
-                if (removeFromPh) putString(KEY_PORNHUB_NOTIF_CATALOG_IDS, encodeIdSet(nextPh))
-                if (removeFromXh) putString(KEY_XHAMSTER_NOTIF_CATALOG_IDS, encodeIdSet(nextXh))
-                if (disableSexMex) putBoolean(KEY_SEXMEX_NOTIF_ENABLED, false)
-            }
-            .apply()
     }
 
     fun isSexMexNotificationEnabled(context: Context, deletedCatalogIds: Set<String>): Boolean {
@@ -317,33 +311,32 @@ object NotificationSyncMetadata {
         val appContext = context.applicationContext
         val cleanPhIds = enabledPornhubCatalogueIds.map { normalizeCatalogId(it) }.filter { it.isNotEmpty() }.toSet()
         val cleanXhIds = enabledXhamsterCatalogueIds.map { normalizeCatalogId(it) }.filter { it.isNotEmpty() }.toSet()
-        _state.update { current ->
-            current.copy(
-                smartPowerGuardEnabled = smartPowerGuardEnabled,
-                sexMexNotificationsEnabled = sexMexNotificationsEnabled,
-                pornhubNotificationsEnabled = pornhubNotificationsEnabled,
-                enabledPornhubCatalogueIds = cleanPhIds,
-                xhamsterNotificationsEnabled = xhamsterNotificationsEnabled,
-                enabledXhamsterCatalogueIds = cleanXhIds,
-                onlyhavenNotificationsEnabled = onlyhavenNotificationsEnabled
-            )
-        }
-        val editor = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_SMART_POWER_GUARD, smartPowerGuardEnabled)
-            .putBoolean(KEY_SEXMEX_NOTIF_ENABLED, sexMexNotificationsEnabled)
-            .putBoolean(KEY_PORNHUB_NOTIF_ENABLED, pornhubNotificationsEnabled)
-            .putString(KEY_PORNHUB_NOTIF_CATALOG_IDS, encodeIdSet(cleanPhIds))
-            .putBoolean(KEY_XHAMSTER_NOTIF_ENABLED, xhamsterNotificationsEnabled)
-            .putString(KEY_XHAMSTER_NOTIF_CATALOG_IDS, encodeIdSet(cleanXhIds))
-            .putBoolean(KEY_ONLYHAVEN_NOTIF_ENABLED, onlyhavenNotificationsEnabled)
-        if (commitSynchronously) {
-            editor.commit()
-        } else {
-            editor.apply()
-        }
-        if (sexMexNotificationsEnabled || pornhubNotificationsEnabled || xhamsterNotificationsEnabled || onlyhavenNotificationsEnabled) {
-            NotificationSyncScheduler.ensurePeriodicSyncScheduled(appContext, updateExisting = true)
+        synchronized(prefsLock) {
+            _state.update { current ->
+                current.copy(
+                    smartPowerGuardEnabled = smartPowerGuardEnabled,
+                    sexMexNotificationsEnabled = sexMexNotificationsEnabled,
+                    pornhubNotificationsEnabled = pornhubNotificationsEnabled,
+                    enabledPornhubCatalogueIds = cleanPhIds,
+                    xhamsterNotificationsEnabled = xhamsterNotificationsEnabled,
+                    enabledXhamsterCatalogueIds = cleanXhIds,
+                    onlyhavenNotificationsEnabled = onlyhavenNotificationsEnabled
+                )
+            }
+            val editor = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_SMART_POWER_GUARD, smartPowerGuardEnabled)
+                .putBoolean(KEY_SEXMEX_NOTIF_ENABLED, sexMexNotificationsEnabled)
+                .putBoolean(KEY_PORNHUB_NOTIF_ENABLED, pornhubNotificationsEnabled)
+                .putString(KEY_PORNHUB_NOTIF_CATALOG_IDS, encodeIdSet(cleanPhIds))
+                .putBoolean(KEY_XHAMSTER_NOTIF_ENABLED, xhamsterNotificationsEnabled)
+                .putString(KEY_XHAMSTER_NOTIF_CATALOG_IDS, encodeIdSet(cleanXhIds))
+                .putBoolean(KEY_ONLYHAVEN_NOTIF_ENABLED, onlyhavenNotificationsEnabled)
+            if (commitSynchronously) {
+                editor.commit()
+            } else {
+                editor.apply()
+            }
         }
     }
 
@@ -395,6 +388,16 @@ object NotificationSyncMetadata {
             .apply()
     }
 
+    fun formatPauseReason(context: Context, rawReason: String): String = when (rawReason.trim()) {
+        PAUSE_REASON_BATTERY_SAVER, "Battery Saver active" ->
+            context.getString(com.example.R.string.notif_pause_reason_battery_saver)
+        PAUSE_REASON_DATA_SAVER, "Data Saver active" ->
+            context.getString(com.example.R.string.notif_pause_reason_data_saver)
+        PAUSE_REASON_LOW_BATTERY, "Low battery" ->
+            context.getString(com.example.R.string.notif_pause_reason_low_battery)
+        else -> rawReason
+    }
+
     fun getPowerOrDataSaverBlockReason(context: Context): String? {
         initialize(context)
         if (!_state.value.smartPowerGuardEnabled) return null
@@ -402,14 +405,14 @@ object NotificationSyncMetadata {
 
         val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
         if (runCatching { powerManager?.isPowerSaveMode == true }.getOrDefault(false)) {
-            return "Battery Saver active"
+            return PAUSE_REASON_BATTERY_SAVER
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             val restrictStatus = runCatching { cm?.restrictBackgroundStatus }.getOrNull()
             if (restrictStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED) {
-                return "Data Saver active"
+                return PAUSE_REASON_DATA_SAVER
             }
         }
 
@@ -427,7 +430,7 @@ object NotificationSyncMetadata {
                 false
             }
             if (!isCharging && (batteryLowFlag || (level >= 0 && scale > 0 && (level * 100L / scale) <= LOW_BATTERY_THRESHOLD_PCT))) {
-                return "Low battery"
+                return PAUSE_REASON_LOW_BATTERY
             }
         } else {
             val bm = appContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
@@ -438,7 +441,7 @@ object NotificationSyncMetadata {
             }
             val pct = runCatching { bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1 }.getOrDefault(-1)
             if (!isCharging && pct in 0..LOW_BATTERY_THRESHOLD_PCT) {
-                return "Low battery"
+                return PAUSE_REASON_LOW_BATTERY
             }
         }
 
@@ -463,7 +466,9 @@ object NotificationSyncMetadata {
         val appLabel = runCatching {
             val ai = context.applicationInfo
             context.packageManager.getApplicationLabel(ai).toString()
-        }.getOrDefault("App")
+        }.getOrElse {
+            context.getString(com.example.R.string.app_name)
+        }
         val manufacturer = Build.MANUFACTURER.orEmpty().lowercase(java.util.Locale.US)
 
         val directPowerIntents = buildList {

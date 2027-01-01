@@ -650,14 +650,15 @@ fun SettingsBottomSheetActionRow(
     colors: SettingsColors = rememberSettingsColors()
 ) {
     val accent = LocalAccentColor.current
+    val florid = com.example.ui.theme.LocalFloridColors.current
     val primaryBg = when {
         isPrimaryDanger -> colors.danger
         useAccentPrimary -> accent
         else -> colors.primaryButtonBg
     }
     val primaryContent = when {
-        isPrimaryDanger -> Color.White
-        useAccentPrimary -> Color.White
+        isPrimaryDanger -> florid.danger.onBase
+        useAccentPrimary -> florid.primary.onBase
         else -> colors.primaryButtonText
     }
 

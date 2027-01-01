@@ -96,6 +96,7 @@ import com.example.ui.components.rememberRestorableLazyListState
 import com.example.ui.components.rememberSceneCoverRevealAlpha
 import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.topheadInlineSearchTransitionSpec
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.appHeaderBackground
@@ -789,8 +790,11 @@ fun HistoryScreen(
                         Box(
                             modifier = Modifier
                                 .height(36.dp)
-                                .clip(CircleShape)
-                                .background(settingsColors.buttonContainer)
+                                .liquidGlassButtonSurface(
+                                    isDark = !settingsColors.isLight,
+                                    fallbackColor = settingsColors.buttonContainer,
+                                    shape = CircleShape
+                                )
                                 .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center
                         ) {

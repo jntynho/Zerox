@@ -41,6 +41,17 @@ data class ChaturbateRoomPage(
 )
 
 /**
+ * Result of batch-checking live status for followed creators.
+ * Separates confirmed live rooms from usernames whose network lookup failed
+ * so temporary errors never falsely mark live creators as offline.
+ */
+@Immutable
+data class ChaturbateLiveStatusResult(
+    val liveRooms: Map<String, ChaturbateRoom>,
+    val failedUsernames: Set<String> = emptySet()
+)
+
+/**
  * Search result entry representing a Chaturbate creator who may be either Live or Offline.
  * Allows following directly from search regardless of broadcast status.
  */
@@ -48,6 +59,7 @@ data class ChaturbateRoomPage(
 data class ChaturbateCreatorSearchResult(
     val username: String,
     val displayName: String = username,
+    val gender: String = "f",
     val isOnline: Boolean = false,
     val viewerCount: Int = 0,
     val secondsOnline: Long = 0L,
@@ -59,7 +71,7 @@ data class ChaturbateCreatorSearchResult(
     fun toRoom(): ChaturbateRoom = ChaturbateRoom(
         username = username,
         displayName = displayName.ifBlank { username },
-        gender = "f",
+        gender = gender,
         viewerCount = viewerCount,
         secondsOnline = secondsOnline,
         followersCount = followersCount,
@@ -93,43 +105,6 @@ data class ChaturbateQualityVariant(
             isDefault = isDefault,
             headers = headers
         )
-
-    fun detailSubtitle(): String {
-        if (isAuto) return "Adaptive master playlist"
-        val parts = mutableListOf<String>()
-        if (width > 0 && height > 0) parts += "${width}×${height}"
-        if (fps > 0f) {
-            val fpsText = if (fps % 1f == 0f) "${fps.toInt()} fps" else "${"%.1f".format(fps)} fps"
-            parts += fpsText
-        }
-        if (bandwidthBps > 0L) {
-            val kbps = bandwidthBps / 1000L
-            parts += if (kbps >= 1000L) "${"%.1f".format(kbps / 1000f)} Mbps" else "$kbps kbps"
-        }
-        return parts.joinToString(" • ").ifBlank { "HLS Stream" }
-    }
-}
-
-@Immutable
-data class ChaturbateChatMessage(
-    val id: String,
-    val username: String,
-    val text: String,
-    val colorHex: String? = null,
-    val isBroadcaster: Boolean = false,
-    val isModerator: Boolean = false,
-    val isTip: Boolean = false,
-    val isSystem: Boolean = false,
-    val tipAmount: Int = 0,
-    val timestampMs: Long = System.currentTimeMillis()
-)
-
-enum class ChaturbateChatConnectionState {
-    IDLE,
-    CONNECTING,
-    LIVE,
-    UNAVAILABLE,
-    ERROR
 }
 
 @Immutable
@@ -142,17 +117,29 @@ data class ChaturbateRoomDetails(
     val hlsMasterUrl: String,
     val variants: List<ChaturbateQualityVariant>,
     val headers: Map<String, String>,
-    val initialMessages: List<ChaturbateChatMessage>,
-    val websocketUrl: String? = null,
-    val websocketAuthToken: String? = null,
-    val chatChannel: String? = null,
-    val roomUid: String? = null
+    val fallbackStreamUrls: List<String> = emptyList()
 ) {
     fun toStreamQualities(): List<StreamQuality> =
         variants.mapIndexed { index, variant ->
+            val fallbacks = fallbackStreamUrls
+                .filter { it.isNotBlank() && it != variant.url }
+                .distinct()
+                .map { fbUrl ->
+                    StreamQuality(
+                        quality = variant.label,
+                        url = fbUrl,
+                        format = "HLS",
+                        isDefault = false,
+                        headers = headers,
+                        sourcePageUrl = room.roomUrl
+                    )
+                }
             variant.toStreamQuality(
                 headers = headers,
                 isDefault = variant.isAuto || (index == 0 && variants.none { it.isAuto })
+            ).copy(
+                sourcePageUrl = room.roomUrl,
+                fallbackCandidates = fallbacks
             )
         }
 }

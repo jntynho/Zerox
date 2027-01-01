@@ -47,6 +47,7 @@ import com.example.ui.components.rememberRestorableLazyListState
 import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.rememberSyncedTabPagerState
 import com.example.ui.components.scrollToTopAndReset
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.appInnerSurfaceBackground
 import com.example.ui.theme.appScaffoldContainerColor
@@ -685,8 +686,11 @@ fun SavedCreatorsScreen(
                             Box(
                                 modifier = Modifier
                                     .height(36.dp)
-                                    .clip(CircleShape)
-                                    .background(settingsColors.buttonContainer)
+                                    .liquidGlassButtonSurface(
+                                        isDark = !settingsColors.isLight,
+                                        fallbackColor = settingsColors.buttonContainer,
+                                        shape = CircleShape
+                                    )
                                     .padding(horizontal = 14.dp),
                                 contentAlignment = Alignment.Center
                             ) {

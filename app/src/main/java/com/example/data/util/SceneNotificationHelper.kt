@@ -73,16 +73,18 @@ object SceneNotificationHelper {
     private const val PREFS_NAME = "scene_notif_helper_prefs"
     private const val KEY_RUNTIME_PERM_REQUESTED = "runtime_post_notif_requested"
 
+    private const val MAX_AVATAR_DOWNLOAD_BYTES = 4 * 1024 * 1024
+
     fun ensureChannelCreated(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             if (manager.getNotificationChannel(CHANNEL_ID) == null) {
                 val sceneChannel = NotificationChannel(
                     CHANNEL_ID,
-                    CHANNEL_NAME,
+                    context.getString(R.string.notif_channel_scenes_name),
                     NotificationManager.IMPORTANCE_DEFAULT
                 ).apply {
-                    description = "Alerts when saved Actors, Studios, or Catalogues release a new scene"
+                    description = context.getString(R.string.notif_channel_scenes_desc)
                     enableVibration(true)
                     lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                 }
@@ -234,12 +236,41 @@ object SceneNotificationHelper {
         }
     }
 
+    private fun defaultPendingIntentFlags(): Int =
+        PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+
+    private fun extractSummaryLineFromStatusBar(
+        context: Context,
+        sbn: android.service.notification.StatusBarNotification
+    ): String? {
+        val extras = sbn.notification.extras ?: return null
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        if (title.isEmpty() && text.isEmpty()) return null
+        val scenePrefix = context.getString(R.string.notif_new_scene_title, "")
+        val postPrefix = context.getString(R.string.notif_new_post_title, "")
+        val shortTitle = title
+            .removePrefix(scenePrefix)
+            .removePrefix(postPrefix)
+            .removePrefix("New Scene • ")
+            .removePrefix("New Post • ")
+            .trim()
+        return when {
+            shortTitle.isNotEmpty() && text.isNotEmpty() -> "$shortTitle: $text"
+            shortTitle.isNotEmpty() -> shortTitle
+            else -> text
+        }
+    }
+
     private fun pruneOrphanedGroupSummary(context: Context, compatManager: NotificationManagerCompat) {
         val systemManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val activeGroupItems = systemManager.activeNotifications.filter { sbn ->
             sbn.notification.group == GROUP_KEY_SCENE_ALERTS
         }
-        val remainingChildren = activeGroupItems.filter { it.id != SUMMARY_NOTIFICATION_ID }
+        val remainingChildren = activeGroupItems
+            .filter { it.id != SUMMARY_NOTIFICATION_ID }
+            .sortedByDescending { it.postTime }
         val hasSummary = activeGroupItems.any { it.id == SUMMARY_NOTIFICATION_ID }
         if (remainingChildren.size <= 1) {
             if (hasSummary) {
@@ -247,7 +278,6 @@ object SceneNotificationHelper {
             }
         } else if (hasSummary) {
             runCatching {
-                val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 val summaryTapIntent = Intent(context, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
                     putExtra(EXTRA_OPEN_NOTIFICATIONS_INBOX, true)
@@ -256,13 +286,36 @@ object SceneNotificationHelper {
                     context,
                     SUMMARY_NOTIFICATION_ID,
                     summaryTapIntent,
-                    pendingFlags
+                    defaultPendingIntentFlags()
                 )
                 val count = remainingChildren.size
+                val summaryTitle = context.getString(R.string.notif_summary_title, count)
+                val lines = remainingChildren.mapNotNull { extractSummaryLineFromStatusBar(context, it) }
+                val inboxStyle = NotificationCompat.InboxStyle().setBigContentTitle(summaryTitle)
+                lines.take(5).forEach { inboxStyle.addLine(it) }
+                if (count > 5) {
+                    inboxStyle.setSummaryText(context.getString(R.string.notif_summary_more, count - 5))
+                }
+                val distinctNames = remainingChildren
+                    .mapNotNull { sbn ->
+                        sbn.notification.extras?.getCharSequence(Notification.EXTRA_TITLE)
+                            ?.toString()
+                            ?.removePrefix("New Scene • ")
+                            ?.removePrefix("New Post • ")
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                    }
+                    .distinct()
+                val summaryContentText = if (distinctNames.isNotEmpty()) {
+                    distinctNames.joinToString(", ")
+                } else {
+                    context.getString(R.string.notif_summary_tap_to_view)
+                }
+
                 val summaryBuilder = NotificationCompat.Builder(context, CHANNEL_ID)
                     .setSmallIcon(R.drawable.ic_notification_bell)
-                    .setContentTitle("$count new alerts")
-                    .setContentText("Tap to view notifications")
+                    .setContentTitle(summaryTitle)
+                    .setContentText(summaryContentText)
                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                     .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
                     .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -271,6 +324,7 @@ object SceneNotificationHelper {
                     .setGroup(GROUP_KEY_SCENE_ALERTS)
                     .setGroupSummary(true)
                     .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+                    .setStyle(inboxStyle)
                     .setSilent(true)
                 compatManager.notify(SUMMARY_NOTIFICATION_ID, summaryBuilder.build())
             }
@@ -329,14 +383,12 @@ object SceneNotificationHelper {
 
         val manager = NotificationManagerCompat.from(context)
         val systemManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-        val existingActiveIds = runCatching {
+        val existingActiveChildren = runCatching {
             systemManager?.activeNotifications
-                ?.asSequence()
                 ?.filter { it.notification.group == GROUP_KEY_SCENE_ALERTS && it.id != SUMMARY_NOTIFICATION_ID }
-                ?.map { it.id }
-                ?.toHashSet()
-                ?: emptySet()
-        }.getOrDefault(emptySet())
+                ?: emptyList()
+        }.getOrDefault(emptyList())
+        val existingActiveIds = existingActiveChildren.mapTo(HashSet()) { it.id }
         val incomingOsIds = items.mapTo(HashSet()) { notificationIdFor(it.notification.id) }
         val totalActiveCount = (existingActiveIds + incomingOsIds).size
         val useGroupSummary = totalActiveCount > 1
@@ -345,13 +397,12 @@ object SceneNotificationHelper {
         } else {
             NotificationCompat.GROUP_ALERT_ALL
         }
-        val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        val pendingFlags = defaultPendingIntentFlags()
 
         val builtSpecs = ArrayList<Pair<PendingSystemNotification, SystemNotificationDisplaySpec>>(items.size)
         for (item in items) {
             val notification = item.notification
-            val spec = buildSystemNotificationDisplaySpec(notification)
+            val spec = buildSystemNotificationDisplaySpec(notification, context)
             builtSpecs.add(item to spec)
 
             // Load only the lightweight Actor/Studio/Catalogue thumbnail (never the full 16:9 scene cover)
@@ -407,8 +458,8 @@ object SceneNotificationHelper {
                 builder.setPublicVersion(
                     NotificationCompat.Builder(context, CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_notification_bell)
-                        .setContentTitle("New Update")
-                        .setContentText("Unlock to view notification details")
+                        .setContentTitle(context.getString(R.string.notif_redacted_title))
+                        .setContentText(context.getString(R.string.notif_redacted_body))
                         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                         .build()
                 )
@@ -438,19 +489,39 @@ object SceneNotificationHelper {
                 pendingFlags
             )
 
+            val summaryTitle = context.getString(R.string.notif_summary_title, totalActiveCount)
             val inboxStyle = NotificationCompat.InboxStyle()
-                .setBigContentTitle("$totalActiveCount new alerts")
-            builtSpecs.takeLast(5).reversed().forEach { (_, spec) ->
-                inboxStyle.addLine(spec.summaryLine)
+                .setBigContentTitle(summaryTitle)
+            val existingLines = existingActiveChildren
+                .filter { it.id !in incomingOsIds }
+                .sortedByDescending { it.postTime }
+                .mapNotNull { extractSummaryLineFromStatusBar(context, it) }
+            val combinedLines = builtSpecs.asReversed().map { it.second.summaryLine } + existingLines
+            combinedLines.take(5).forEach { line ->
+                inboxStyle.addLine(line)
             }
             if (totalActiveCount > 5) {
-                inboxStyle.setSummaryText("+${totalActiveCount - 5} more alerts")
+                inboxStyle.setSummaryText(context.getString(R.string.notif_summary_more, totalActiveCount - 5))
             }
+
+            val existingNames = existingActiveChildren
+                .filter { it.id !in incomingOsIds }
+                .mapNotNull { sbn ->
+                    sbn.notification.extras?.getCharSequence(Notification.EXTRA_TITLE)
+                        ?.toString()
+                        ?.removePrefix("New Scene • ")
+                        ?.removePrefix("New Post • ")
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                }
+            val combinedSourceNames = (builtSpecs.map { it.second.displaySourceName } + existingNames)
+                .filter { it.isNotBlank() }
+                .distinct()
 
             val summaryBuilder = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification_bell)
-                .setContentTitle("$totalActiveCount new alerts")
-                .setContentText(builtSpecs.joinToString(", ") { it.second.displaySourceName })
+                .setContentTitle(summaryTitle)
+                .setContentText(combinedSourceNames.joinToString(", "))
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -466,8 +537,8 @@ object SceneNotificationHelper {
                 summaryBuilder.setPublicVersion(
                     NotificationCompat.Builder(context, CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_notification_bell)
-                        .setContentTitle("$totalActiveCount new updates")
-                        .setContentText("Unlock to view details")
+                        .setContentTitle(context.getString(R.string.notif_summary_redacted_title, totalActiveCount))
+                        .setContentText(context.getString(R.string.notif_summary_redacted_body))
                         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                         .build()
                 )
@@ -545,7 +616,7 @@ object SceneNotificationHelper {
             }.getOrNull()
         }
 
-        // 2b. Network fallback path: Direct OkHttp + BitmapFactory
+        // 2b. Network fallback path: Direct OkHttp + bounded read + BitmapFactory
         try {
             val request = Request.Builder()
                 .url(cleanUrl)
@@ -553,7 +624,22 @@ object SceneNotificationHelper {
                 .build()
             NetworkClient.okHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext null
-                val bytes = response.body?.bytes() ?: return@withContext null
+                val body = response.body ?: return@withContext null
+                val contentLength = body.contentLength()
+                if (contentLength > MAX_AVATAR_DOWNLOAD_BYTES) return@withContext null
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var totalRead = 0
+                body.byteStream().use { input ->
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read == -1) break
+                        totalRead += read
+                        if (totalRead > MAX_AVATAR_DOWNLOAD_BYTES) return@withContext null
+                        out.write(buf, 0, read)
+                    }
+                }
+                val bytes = out.toByteArray()
                 val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
                 var sampleSize = 1
@@ -573,7 +659,8 @@ object SceneNotificationHelper {
     }
 
     internal fun buildSystemNotificationDisplaySpec(
-        notification: NotificationEntity
+        notification: NotificationEntity,
+        context: Context? = null
     ): SystemNotificationDisplaySpec {
         val isActorSource = notification.sourceType.equals("ACTOR", ignoreCase = true)
         val isOnlyhavenCreatorSource = notification.sourceType.equals("ONLYHAVEN_CREATOR", ignoreCase = true)
@@ -647,21 +734,21 @@ object SceneNotificationHelper {
         }
 
         val sourceLabel = when {
-            isActorSource && isSexMexNotification -> "Saved Actor • SexMex"
-            isActorSource -> "Saved Actor"
-            isPawchiveCreator -> "Saved Pawchive Model"
-            isOnlyhavenCreatorSource -> "Saved Onlyhaven Model"
-            isSexMexCatalogue -> "SexMex Catalogue"
-            isPornhubCatalogue -> "PornHub Catalogue"
-            isXhamsterCatalogue -> "xHamster Catalogue"
-            isCatalogueSource -> "Catalogue"
-            else -> "Saved Studio"
+            isActorSource && isSexMexNotification -> context?.getString(R.string.notif_source_saved_actor_sexmex) ?: "Saved Actor • SexMex"
+            isActorSource -> context?.getString(R.string.notif_source_saved_actor) ?: "Saved Actor"
+            isPawchiveCreator -> context?.getString(R.string.notif_source_saved_pawchive) ?: "Saved Pawchive Model"
+            isOnlyhavenCreatorSource -> context?.getString(R.string.notif_source_saved_onlyhaven) ?: "Saved Onlyhaven Model"
+            isSexMexCatalogue -> context?.getString(R.string.notif_source_sexmex_catalogue) ?: "SexMex Catalogue"
+            isPornhubCatalogue -> context?.getString(R.string.notif_source_pornhub_catalogue) ?: "Pornhub Catalogue"
+            isXhamsterCatalogue -> context?.getString(R.string.notif_source_xhamster_catalogue) ?: "XHamster Catalogue"
+            isCatalogueSource -> context?.getString(R.string.notif_source_catalogue) ?: "Catalogue"
+            else -> context?.getString(R.string.notif_source_saved_studio) ?: "Saved Studio"
         }
 
         val titleText = if (isOnlyhavenCreatorSource) {
-            "New Post • $displaySourceName"
+            context?.getString(R.string.notif_new_post_title, displaySourceName) ?: "New Post • $displaySourceName"
         } else {
-            "New Scene • $displaySourceName"
+            context?.getString(R.string.notif_new_scene_title, displaySourceName) ?: "New Scene • $displaySourceName"
         }
 
         val baseSceneBody = buildString {

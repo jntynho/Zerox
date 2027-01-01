@@ -195,10 +195,6 @@ class MainActivity : ComponentActivity() {
                 "system" -> !systemIsDark
                 else -> false
             }
-            remember(this) {
-                com.example.ui.theme.ThemeTintPreferences.hydrate(this)
-                true
-            }
             val surfaceTintStrength by com.example.ui.theme.ThemeTintPreferences.tintStrength.collectAsStateWithLifecycle()
             LaunchedEffect(settings.currentTheme, settings.accentColorHex, isLightTheme, isAmoledTheme, surfaceTintStrength) {
                 val isSystemDynamic = settings.accentColorHex.equals(
@@ -215,15 +211,11 @@ class MainActivity : ComponentActivity() {
                 } else {
                     com.example.ui.theme.MaterialYouColorPresets.getAccentPreset(settings.accentColorHex).seedColor
                 }
-                val resolvedTint = if (isAmoledTheme) {
-                    com.example.ui.theme.SurfaceTintStrength.PURE
-                } else {
-                    surfaceTintStrength
-                }
                 val resolvedBg = com.example.ui.theme.FloridColorEngine.fromSeed(
                     seedColor = seedColor,
                     isDark = !isLightTheme,
-                    tintStrength = resolvedTint
+                    tintStrength = surfaceTintStrength,
+                    isAmoled = isAmoledTheme
                 ).background
                 val bgInt = androidx.compose.ui.graphics.Color(
                     resolvedBg.red,
@@ -238,7 +230,11 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 window.setBackgroundDrawable(ColorDrawable(bgInt))
-                com.example.ui.startup.StartupSessionCoordinator.saveWindowBackgroundColor(this@MainActivity, bgInt)
+                com.example.ui.startup.StartupSessionCoordinator.saveWindowBackgroundColor(
+                    context = this@MainActivity,
+                    backgroundColorInt = bgInt,
+                    themeName = settings.currentTheme
+                )
                 WindowInsetsControllerCompat(window, window.decorView).apply {
                     isAppearanceLightStatusBars = isLightTheme
                     isAppearanceLightNavigationBars = isLightTheme
@@ -324,8 +320,9 @@ class MainActivity : ComponentActivity() {
                     Surface(modifier = Modifier.fillMaxSize()) {
                         Box(modifier = Modifier.fillMaxSize()) {
                         // Layer 0: Once backend & security passcode verification are complete (isBackendWarmupReady),
-                        // pre-compose the verified destination (AppLockScreen or MainAppShell) UNDERNEATH the
-                        // opaque LoadingScreen curtain so all 5 tabs complete layout & GPU draw passes before reveal.
+                        // mount the verified destination (AppLockScreen or MainAppShell / Home tab) UNDERNEATH the
+                        // opaque LoadingScreen curtain so Home completes its initial draw pass while animations,
+                        // shaders, icons, and fonts warm in parallel before reveal.
                         // Zero-Leak Security Guarantee: MainAppShell is NEVER composed while isAppLocked is true
                         // or before the security gate finishes.
                         if (isBackendWarmupReady || !isAppResourcesLoading) {
@@ -405,6 +402,7 @@ class MainActivity : ComponentActivity() {
                                 showSplashVisuals = startupRenderState.showSplashVisuals,
                                 isReducedMotion = startupRenderState.isReducedMotion,
                                 isBlockingInput = isAppResourcesLoading,
+                                isBackendReady = isBackendWarmupReady,
                                 isLightTheme = isLightTheme,
                                 isAmoledTheme = isAmoledTheme,
                                 exitProgressProvider = { revealProgressState.value },

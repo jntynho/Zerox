@@ -44,10 +44,9 @@ import com.example.ui.theme.MaterialYouColorPresets
 
 /**
  * Colour accent picker combining:
- * - Florid's Dynamic Color (Material You) toggle card for Android 12+
- * - Our app's original horizontal circular swatch bar style (concentric outer ring
- *   in the swatch color separated by a clean cardContainer gap ring) displaying the
- *   exact 8 Florid accent colours
+ * - Dynamic Color (Material You) toggle card for Android 12+
+ * - Horizontal circular swatch bar displaying White (default) plus 9 distinct
+ *   spectrum accent hues with a concentric outer selection ring.
  */
 @Composable
 fun ColorPalettePicker(
@@ -130,7 +129,7 @@ fun ColorPalettePicker(
             }
         }
 
-        // 2. Original horizontal circular swatch bar populated with Florid's 8 exact colours
+        // 2. Horizontal circular swatch bar populated with White + 9 distinct spectrum accents
         // Top spacing lives INSIDE the animated container so toggling Material You never snaps by 16dp.
         SettingsExpandableVisibility(
             visible = !isDynamicSelected,
@@ -152,22 +151,21 @@ fun ColorPalettePicker(
                         presets.forEach { colorPalette ->
                             val isSelected = activeStaticPreset.id == colorPalette.id
                             val isWhitePreset = colorPalette.id == MaterialYouColorPresets.DEFAULT_ID
-                            val swatchColor = when {
-                                isWhitePreset -> Color.White
-                                settingsColors.isLight -> colorPalette.lightPrimary
-                                else -> colorPalette.darkPrimary
-                            }
+                            // Render true preset seedColor so distinct hues never wash out into similar pastels
+                            val swatchColor = if (isWhitePreset) Color.White else colorPalette.seedColor
                             val ringColor = if (isWhitePreset && settingsColors.isLight) {
                                 Color(0xFF18181B)
                             } else {
                                 swatchColor
                             }
+                            val showHairline = isWhitePreset && settingsColors.isLight ||
+                                (!isWhitePreset && swatchColor.luminance() > 0.86f && settingsColors.isLight)
 
                             ColourAccentSwatchItem(
                                 name = colorPalette.name,
                                 swatchColor = swatchColor,
                                 ringColor = ringColor,
-                                showHairlineBorder = isWhitePreset && settingsColors.isLight,
+                                showHairlineBorder = showHairline,
                                 cardBgColor = settingsColors.cardContainer,
                                 isSelected = isSelected,
                                 onClick = {

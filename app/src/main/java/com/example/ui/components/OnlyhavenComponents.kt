@@ -44,6 +44,7 @@ import com.example.network.OnlyhavenMediaItem
 import com.example.network.OnlyhavenPostMediaFilter
 import com.example.network.OnlyhavenServiceFilter
 import com.example.network.OnlyhavenSortMode
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.VaultPalette
 import com.example.ui.theme.icons.AppIconRole
@@ -654,8 +655,11 @@ fun OnlyhavenCreatorsFilterBottomSheet(
                     Box(
                         modifier = Modifier
                             .height(36.dp)
-                            .clip(CircleShape)
-                            .background(settingsColors.buttonContainer)
+                            .liquidGlassButtonSurface(
+                                isDark = !settingsColors.isLight,
+                                fallbackColor = settingsColors.buttonContainer,
+                                shape = CircleShape
+                            )
                             .padding(horizontal = 14.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -788,8 +792,11 @@ fun OnlyhavenPostsFilterBottomSheet(
                     Box(
                         modifier = Modifier
                             .height(36.dp)
-                            .clip(CircleShape)
-                            .background(settingsColors.buttonContainer)
+                            .liquidGlassButtonSurface(
+                                isDark = !settingsColors.isLight,
+                                fallbackColor = settingsColors.buttonContainer,
+                                shape = CircleShape
+                            )
                             .padding(horizontal = 14.dp),
                         contentAlignment = Alignment.Center
                     ) {

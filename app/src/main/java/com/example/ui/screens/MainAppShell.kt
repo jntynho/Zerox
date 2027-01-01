@@ -862,7 +862,7 @@ fun MainAppShell(viewModel: MainViewModel) {
                                                 )
                                                 is ScreenState.ChaturbateRoom -> ChaturbateRoomScreen(
                                                     room = screen.room,
-                                                    onOpenRoom = { otherRoom -> viewModel.navigateTo(ScreenState.ChaturbateRoom(otherRoom)) },
+                                                    onOpenRoom = { otherRoom -> viewModel.replaceCurrentScreen(ScreenState.ChaturbateRoom(otherRoom)) },
                                                     onBack = { viewModel.navigateBack() }
                                                 )
                                                 is ScreenState.KanimeCatalog -> KanimeCatalogScreen(
@@ -1708,8 +1708,8 @@ private fun PersistentFiveTabHost(
         }
     }
 
-    // Complete startup draw pass right after Home settles 2 VSYNC frames without mounting
-    // all 4 hidden tabs simultaneously on cold start.
+    // Complete the startup Home draw pass after Home settles 2 VSYNC frames; the other 4 tabs
+    // remain lazily managed by the bounded LRU pool to keep cold-start memory low.
     val latestOnTabDrawPassComplete by rememberUpdatedState(onTabDrawPassComplete)
     LaunchedEffect(isTabDrawPassActive) {
         if (!isTabDrawPassActive) return@LaunchedEffect

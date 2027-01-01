@@ -21,10 +21,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -79,6 +81,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import coil.request.ImageRequest
@@ -102,6 +105,7 @@ import com.example.ui.components.glass.liquidGlassRimBorder
 import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.rememberSharedShimmerPhaseProvider
 import com.example.ui.components.topheadInlineSearchTransitionSpec
+import com.example.ui.theme.LocalFloridColors
 import com.example.ui.theme.LocalGoonyPalette
 import com.example.ui.theme.appHeaderBackground
 import com.example.ui.theme.appInnerSurfaceBackground
@@ -116,19 +120,15 @@ import kotlinx.coroutines.isActive
 import java.util.Locale
 
 private val StudioStyleCardShape = RoundedCornerShape(10.dp)
-private val SearchLiveGreen = Color(0xFF34C759)
-private val SearchFollowRed = Color(0xFFFF3B5C)
 private const val LIVE_COVER_REFRESH_INTERVAL_MS = 12_000L
 
 /**
  * Clean Women-only live broadcast client screen for `https://chaturbate.com/female-cams/`.
- * - Header: Back, title ("Chaturbate" — no icon, no WOMEN badge), Search, Following, Refresh.
- * - Unified search simultaneously looks up **Creators** (including offline accounts, with
- *   1-tap Follow even when offline) and **Live Rooms**.
+ * - Header: Back, title ("Chaturbate"), Search, Following, Refresh.
+ * - Sort bar: Popular, Viewers, Randomized.
+ * - Search displays **Creators** only (live & offline, with 1-tap Follow).
  * - Cards match Studio.kt / CompactCatalogLinkCard: 16:9 cover with Liquid Glass edge,
- *   no heart button, no LIVE badge, no room title. Shows model name, live duration, and viewers.
- * - Features GPU elastic overscroll, spring press scale, matching skeleton loading, and
- *   continuous live cover refresh every 12 seconds without flickering.
+ *   model name, live duration, viewers, and continuous cover refresh without memory growth.
  */
 @Composable
 fun ChaturbateScreen(
@@ -174,8 +174,11 @@ fun ChaturbateScreen(
         active = showInitialSkeletons || isSearchingCreators || isLoadingMore
     )
 
-    // Continuously refresh live broadcast cover thumbnails while screen is visible
-    LaunchedEffect(Unit) {
+    val shouldRefreshCovers = !isSearchActive && rooms.isNotEmpty() && loadError == null
+
+    // Refresh live broadcast cover thumbnails only while the live grid is actively visible
+    LaunchedEffect(shouldRefreshCovers) {
+        if (!shouldRefreshCovers) return@LaunchedEffect
         while (isActive) {
             delay(LIVE_COVER_REFRESH_INTERVAL_MS)
             coverRefreshTick++
@@ -190,7 +193,7 @@ fun ChaturbateScreen(
         appliedQuery = trimmed
     }
 
-    // Primary loader: browsing Women live rooms, OR searching Creators (live + offline) AND Live simultaneously
+    // Primary loader: browsing Women live rooms, OR single-pass parallel Creator lookup during search
     LaunchedEffect(selectedSort, appliedQuery, reloadNonce) {
         val activeQuery = appliedQuery.trim()
         isLoading = true
@@ -209,50 +212,41 @@ fun ChaturbateScreen(
                     )
                 }
                 val directCreatorDeferred = async {
-                    ChaturbateClient.searchCreators(
-                        query = activeQuery,
-                        matchingLiveRooms = emptyList(),
-                        localFollowedUsernames = followedNames
-                    )
+                    ChaturbateClient.lookupCreatorByHandle(activeQuery)
                 }
 
                 val liveResult = liveDeferred.await()
-                val directCreators = directCreatorDeferred.await()
+                val directCreator = directCreatorDeferred.await()
 
                 val fetchedRooms = liveResult.getOrNull()?.rooms
                     ?.filter { it.gender.equals("f", ignoreCase = true) }
                     .orEmpty()
 
-                liveResult.fold(
-                    onSuccess = { page ->
-                        rooms = fetchedRooms
-                        hasMore = page.hasMore
-                        nextOffset = page.nextOffset
-                        loadError = null
-                        coverRefreshTick++
-                    },
-                    onFailure = { err ->
-                        rooms = emptyList()
-                        if (directCreators.isEmpty()) {
-                            loadError = err.message ?: context.getString(R.string.chaturbate_load_error)
-                        }
+                liveResult.onFailure { err ->
+                    if (directCreator == null) {
+                        loadError = err.message ?: context.getString(R.string.chaturbate_load_error)
                     }
-                )
+                }
 
-                // Merge direct (including offline!) lookup with any matching live rooms
-                creatorResults = ChaturbateClient.searchCreators(
+                creatorResults = ChaturbateClient.mergeCreatorResults(
                     query = activeQuery,
+                    directResult = directCreator,
                     matchingLiveRooms = fetchedRooms,
                     localFollowedUsernames = followedNames
-                ).ifEmpty { directCreators }
+                )
             }
             isSearchingCreators = false
         } else {
             creatorResults = emptyList()
             isSearchingCreators = false
+            val initialLimit = if (selectedSort == ChaturbateSortMode.VIEWERS) {
+                ChaturbateClient.VIEWERS_INITIAL_PAGE_SIZE
+            } else {
+                ChaturbateClient.DEFAULT_PAGE_SIZE
+            }
             val result = ChaturbateClient.fetchFemaleRooms(
                 offset = 0,
-                limit = ChaturbateClient.DEFAULT_PAGE_SIZE,
+                limit = initialLimit,
                 sortMode = selectedSort,
                 query = ""
             )
@@ -265,21 +259,21 @@ fun ChaturbateScreen(
                     coverRefreshTick++
                 },
                 onFailure = { err ->
-                    if (rooms.isEmpty()) {
-                        loadError = err.message ?: context.getString(R.string.chaturbate_load_error)
-                    }
+                    loadError = err.message ?: context.getString(R.string.chaturbate_load_error)
                 }
             )
+            if (rooms.isNotEmpty()) {
+                gridState.scrollToItem(0)
+            }
         }
 
         isLoading = false
-        gridState.scrollToItem(0)
     }
 
     // Infinite scroll pagination
     val shouldLoadMore by remember {
         derivedStateOf {
-            if (!hasMore || isLoading || isLoadingMore) return@derivedStateOf false
+            if (isSearchActive || !hasMore || isLoading || isLoadingMore) return@derivedStateOf false
             val layoutInfo = gridState.layoutInfo
             val total = layoutInfo.totalItemsCount
             val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -322,7 +316,10 @@ fun ChaturbateScreen(
         }
     }
 
+    val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = appScaffoldContainerColor(settingsColors.background),
         topBar = {
             ChaturbateTopBar(
@@ -353,12 +350,15 @@ fun ChaturbateScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (!isSearchActive) {
+                val popularLabel = stringResource(R.string.chaturbate_sort_popular)
+                val viewersLabel = stringResource(R.string.chaturbate_sort_viewers)
+                val randomizedLabel = stringResource(R.string.chaturbate_sort_randomized)
                 SlidingCapsuleTabBar(
-                    tabs = remember {
+                    tabs = remember(popularLabel, viewersLabel, randomizedLabel) {
                         listOf(
-                            ChaturbateSortMode.POPULAR.label to AppIconRole.FIRE,
-                            ChaturbateSortMode.VIEWERS.label to AppIconRole.VISIBILITY,
-                            ChaturbateSortMode.RANDOMIZED.label to AppIconRole.DICE
+                            popularLabel to AppIconRole.FIRE,
+                            viewersLabel to AppIconRole.VISIBILITY,
+                            randomizedLabel to AppIconRole.DICE
                         )
                     },
                     selectedIndex = selectedSort.ordinal,
@@ -371,7 +371,10 @@ fun ChaturbateScreen(
                     colors = settingsColors,
                     testTagPrefix = "chaturbate_sort",
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
-                    testTagForIndex = { _, label -> "chaturbate_sort_${label.lowercase(Locale.US)}" }
+                    testTagForIndex = { idx, _ ->
+                        val id = ChaturbateSortMode.entries.getOrNull(idx)?.id ?: "popular"
+                        "chaturbate_sort_$id"
+                    }
                 )
             }
 
@@ -385,7 +388,7 @@ fun ChaturbateScreen(
                     }
                     LazyColumn(
                         state = searchListState,
-                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 120.dp),
+                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = navBarBottomPadding + 28.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier
                             .fillMaxSize()
@@ -502,7 +505,7 @@ fun ChaturbateScreen(
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
                         userScrollEnabled = false,
-                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 120.dp),
+                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = navBarBottomPadding + 28.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         modifier = Modifier
@@ -523,7 +526,7 @@ fun ChaturbateScreen(
                         iconRole = AppIconRole.NO_SIGNAL,
                         title = stringResource(R.string.chaturbate_load_error),
                         subtitle = loadError.orEmpty(),
-                        actionLabel = stringResource(R.string.sync_retry_button),
+                        actionLabel = stringResource(R.string.chaturbate_retry_label),
                         onAction = { reloadNonce++ },
                         colors = settingsColors
                     )
@@ -533,16 +536,24 @@ fun ChaturbateScreen(
                         iconRole = AppIconRole.RADAR_WAVES,
                         title = stringResource(R.string.chaturbate_empty_title),
                         subtitle = stringResource(R.string.chaturbate_empty_subtitle),
-                        actionLabel = stringResource(R.string.sync_retry_button),
+                        actionLabel = stringResource(R.string.chaturbate_retry_label),
                         onAction = { reloadNonce++ },
                         colors = settingsColors
                     )
                 }
                 else -> {
+                    if (loadError != null) {
+                        ChaturbateInlineErrorBanner(
+                            message = loadError.orEmpty(),
+                            actionLabel = stringResource(R.string.chaturbate_retry_label),
+                            onAction = { reloadNonce++ },
+                            colors = settingsColors
+                        )
+                    }
                     LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Fixed(2),
-                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 120.dp),
+                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = navBarBottomPadding + 28.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         modifier = Modifier
@@ -557,10 +568,11 @@ fun ChaturbateScreen(
                             val customName = followedMap[room.username.lowercase(Locale.US)]
                                 ?.displayName
                                 ?.takeIf { it.isNotBlank() }
+                            val resolvedRoom = if (customName != null) room.copy(displayName = customName) else room
                             StudioStyleChaturbateRoomCard(
-                                room = if (customName != null) room.copy(displayName = customName) else room,
+                                room = resolvedRoom,
                                 coverRefreshTick = coverRefreshTick,
-                                onClick = { onOpenRoom(room) },
+                                onClick = { onOpenRoom(resolvedRoom) },
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -591,8 +603,12 @@ private fun CreatorSearchResultRow(
     onOpen: () -> Unit,
     onToggleFollow: () -> Unit
 ) {
+    val florid = LocalFloridColors.current
     val rowInteraction = remember { MutableInteractionSource() }
     val followInteraction = remember { MutableInteractionSource() }
+    val liveGreen = florid.success.base
+    val followActiveBg = florid.danger.base
+    val followActiveFg = florid.danger.onBase
 
     Row(
         modifier = Modifier
@@ -604,7 +620,7 @@ private fun CreatorSearchResultRow(
                 role = Role.Button,
                 onClick = onOpen
             )
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
             .testTag("chaturbate_creator_result_${creator.username}"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -639,7 +655,7 @@ private fun CreatorSearchResultRow(
                         .size(6.dp)
                         .clip(CircleShape)
                         .background(
-                            if (creator.isOnline) SearchLiveGreen else colors.textSecondary.copy(alpha = 0.45f)
+                            if (creator.isOnline) liveGreen else colors.textSecondary.copy(alpha = 0.45f)
                         )
                 )
                 val statusLabel = if (creator.isOnline) {
@@ -662,27 +678,29 @@ private fun CreatorSearchResultRow(
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .pressSpring(followInteraction, pressedScale = 0.92f)
-                .height(34.dp)
                 .clip(CircleShape)
-                .background(if (isFollowed) SearchFollowRed else colors.primaryButtonBg)
                 .clickable(
                     interactionSource = followInteraction,
-                    indication = androidx.compose.material3.ripple(),
+                    indication = androidx.compose.material3.ripple(bounded = false, radius = 26.dp),
                     role = Role.Button,
                     onClick = onToggleFollow
                 )
-                .padding(horizontal = 13.dp)
                 .testTag("chaturbate_search_follow_${creator.username}"),
             contentAlignment = Alignment.Center
         ) {
             Row(
+                modifier = Modifier
+                    .height(34.dp)
+                    .clip(CircleShape)
+                    .background(if (isFollowed) followActiveBg else colors.primaryButtonBg)
+                    .padding(horizontal = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Icon(
                     imageVector = appIcon(AppIconRole.HEART, isActive = isFollowed),
                     contentDescription = null,
-                    tint = if (isFollowed) Color.White else colors.primaryButtonText,
+                    tint = if (isFollowed) followActiveFg else colors.primaryButtonText,
                     modifier = Modifier.size(13.dp)
                 )
                 Text(
@@ -695,7 +713,7 @@ private fun CreatorSearchResultRow(
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 12.sp
                     ),
-                    color = if (isFollowed) Color.White else colors.primaryButtonText
+                    color = if (isFollowed) followActiveFg else colors.primaryButtonText
                 )
             }
         }
@@ -712,7 +730,7 @@ private fun CreatorSearchRowSkeleton(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -818,7 +836,7 @@ private fun ChaturbateTopBar(
                         ) {
                             SettingsCircleIconButton(
                                 icon = appIcon(AppIconRole.BACK),
-                                contentDescription = stringResource(R.string.kanime_ep_back),
+                                contentDescription = stringResource(R.string.chaturbate_back_cd),
                                 onClick = onBack,
                                 colors = colors,
                                 modifier = Modifier.testTag("chaturbate_back_button")
@@ -921,9 +939,10 @@ internal fun StudioStyleChaturbateRoomCard(
     val durationLabel = remember(room.secondsOnline) {
         formatLiveDuration(room.secondsOnline)
     }
-    val viewersLabel = remember(room.viewerCount) {
-        "${formatViewerCount(room.viewerCount)} watching"
-    }
+    val viewersLabel = stringResource(
+        R.string.chaturbate_watching_format,
+        remember(room.viewerCount) { formatViewerCount(room.viewerCount) }
+    )
 
     Column(
         modifier = modifier
@@ -963,8 +982,13 @@ internal fun StudioStyleChaturbateRoomCard(
                 contentScale = ContentScale.Crop,
                 onSuccess = { state ->
                     isFirstFrameReady = true
-                    state.result.memoryCacheKey?.let { key ->
-                        lastLoadedKey = key
+                    val newKey = state.result.memoryCacheKey
+                    val prevKey = lastLoadedKey
+                    if (newKey != null && prevKey != null && prevKey != newKey) {
+                        context.imageLoader.memoryCache?.remove(prevKey)
+                    }
+                    if (newKey != null) {
+                        lastLoadedKey = newKey
                     }
                 },
                 onError = {
@@ -1048,7 +1072,7 @@ internal fun StudioStyleChaturbateRoomCard(
             if (room.isHd) {
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "HD",
+                    text = stringResource(R.string.chaturbate_hd_badge),
                     color = palette.textMuted,
                     fontSize = 11.sp,
                     lineHeight = 16.sp,
@@ -1253,6 +1277,64 @@ internal fun ChaturbateEmptyState(
     }
 }
 
+@Composable
+internal fun ChaturbateInlineErrorBanner(
+    message: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+    colors: SettingsColors,
+    modifier: Modifier = Modifier
+) {
+    val btnInteraction = remember { MutableInteractionSource() }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.cardContainer)
+            .border(0.75.dp, colors.danger.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+            .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(
+            imageVector = appIcon(AppIconRole.NO_SIGNAL),
+            contentDescription = null,
+            tint = colors.danger,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.textPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Box(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .pressSpring(btnInteraction, pressedScale = 0.94f)
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = btnInteraction,
+                    indication = androidx.compose.material3.ripple(bounded = false, radius = 24.dp),
+                    role = Role.Button,
+                    onClick = onAction
+                )
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = actionLabel,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary,
+                maxLines = 1
+            )
+        }
+    }
+}
+
 internal fun appendCoverCacheBust(rawUrl: String, tick: Long): String {
     val clean = rawUrl.trim()
     if (clean.isBlank()) return clean
@@ -1261,7 +1343,7 @@ internal fun appendCoverCacheBust(rawUrl: String, tick: Long): String {
 }
 
 internal fun formatViewerCount(count: Int): String = when {
-    count >= 1000 -> "${"%.1f".format(count / 1000f)}k"
+    count >= 1000 -> String.format(Locale.US, "%.1fk", count / 1000f)
     else -> count.toString()
 }
 

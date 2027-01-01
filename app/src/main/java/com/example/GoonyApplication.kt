@@ -30,9 +30,9 @@ object AppMemoryGuard {
 
     fun onMemoryTrim(level: Int) {
         @Suppress("DEPRECATION")
-        val constrained = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE ||
-            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
-        if (constrained) {
+        val isRunningPressure = level in ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE..ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        val isBackgroundPressure = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        if (isRunningPressure || isBackgroundPressure) {
             _isMemoryConstrained.value = true
         }
     }
@@ -55,6 +55,25 @@ class GoonyApplication : Application(), ImageLoaderFactory {
         }
         appScope.launch {
             runCatching {
+                // Pre-hydrate appearance preferences and AppMotion duration off the main thread so
+                // Frame 0 composition in GoonyTheme never stalls on SharedPreferences disk reads.
+                com.example.ui.theme.ThemeTintPreferences.hydrate(applicationContext)
+                com.example.ui.components.CardBadgeAccentPreferences.hydrate(applicationContext)
+                com.example.ui.components.glass.LiquidGlassAppearancePreferences.hydrate(applicationContext)
+                com.example.ui.components.SceneDetailsCardStylePreferences.hydrate(applicationContext)
+                val startupPrefs = applicationContext.getSharedPreferences("startup_prefs_v1", Context.MODE_PRIVATE)
+                val cachedAnimMs = startupPrefs.getInt(
+                    "startup_animation_duration_ms",
+                    com.example.ui.components.AppMotion.DefaultNormalDurationMs
+                )
+                com.example.ui.components.AppMotion.updateDurationMs(cachedAnimMs)
+                // Pre-decode the splash icon off-thread so LoadingScreen paints the logo on Frame 0
+                val density = applicationContext.resources.displayMetrics.density.coerceAtLeast(1f)
+                com.example.ui.screens.SplashIconBitmapCache.prewarm(
+                    context = applicationContext,
+                    resId = R.drawable.ic_app_icon_full,
+                    targetPx = (92f * density + 0.5f).toInt()
+                )
                 // Lightweight preference/cookie hydration and read-only disk index warms off the main thread
                 // so Home & Saved immediately hit in-memory file indexes on their very first rendered frame.
                 NotificationSyncMetadata.initialize(this@GoonyApplication)
@@ -87,7 +106,7 @@ class GoonyApplication : Application(), ImageLoaderFactory {
                     }
                 }
                 SceneNotificationHelper.ensureChannelCreated(this@GoonyApplication)
-                NotificationSyncScheduler.ensurePeriodicSyncScheduled(this@GoonyApplication)
+                NotificationSyncScheduler.reconcilePeriodicSyncSchedule(this@GoonyApplication)
                 com.example.downloads.DownloadNotificationHelper.ensureChannelCreated(this@GoonyApplication)
                 com.example.downloads.DownloadQueueController.recoverInterruptedDownloadsOnLaunch(this@GoonyApplication)
                 com.example.downloads.EKentaiDownloadManager.initialize(this@GoonyApplication)
@@ -100,9 +119,9 @@ class GoonyApplication : Application(), ImageLoaderFactory {
         AppMemoryGuard.onMemoryTrim(level)
         com.example.util.CentralCacheRegistry.onTrimMemory(level)
         @Suppress("DEPRECATION")
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+        val shouldTrimCoil = level in ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW..ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
             level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
-        ) {
+        if (shouldTrimCoil) {
             runCatching {
                 Coil.imageLoader(this).memoryCache?.trimMemory(level)
             }

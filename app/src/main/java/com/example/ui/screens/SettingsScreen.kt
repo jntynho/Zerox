@@ -273,6 +273,7 @@ fun SettingsScreen(
     val notificationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { granted ->
+        viewModel.clearBackgroundLockSuppression()
         val effectiveGranted = granted && com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context)
         cachedNotificationPermission.set(effectiveGranted)
         hasNotificationPermission = effectiveGranted
@@ -298,13 +299,32 @@ fun SettingsScreen(
         }
     }
 
+    val settingsLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(settingsLifecycleOwner, currentSection.isNotificationSection()) {
+        if (!currentSection.isNotificationSection()) return@DisposableEffect onDispose {}
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                val perm = com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context)
+                val batteryIgnored = viewModel.isBatteryOptimizationIgnored()
+                cachedNotificationPermission.set(perm)
+                cachedBatteryOptimizationIgnored.set(batteryIgnored)
+                hasNotificationPermission = perm
+                isBatteryOptimizationIgnored = batteryIgnored
+            }
+        }
+        settingsLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            settingsLifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     LaunchedEffect(currentSection.isNotificationSection()) {
         if (!currentSection.isNotificationSection()) return@LaunchedEffect
         delay(AppMotion.DefaultDurationMs.toLong())
         val (perm, batteryIgnored) = withContext(Dispatchers.IO) {
             if (hasVerifiedNotificationInfraThisSession.compareAndSet(false, true)) {
                 com.example.data.util.SceneNotificationHelper.ensureChannelCreated(context)
-                com.example.notifications.NotificationSyncScheduler.ensurePeriodicSyncScheduled(context)
+                com.example.notifications.NotificationSyncScheduler.reconcilePeriodicSyncSchedule(context)
             }
             com.example.data.util.SceneNotificationHelper.hasNotificationPermission(context) to
                 viewModel.isBatteryOptimizationIgnored()

@@ -26,35 +26,41 @@ class FloridColorSystemTest {
         max(color.red, max(color.green, color.blue)) - min(color.red, min(color.green, color.blue))
 
     @Test
-    fun presetsContainExactEightFloridColors() {
+    fun presetsContainWhiteAndNineDistinctSpectrumColors() {
         val expectedHexes = listOf(
-            "#F33333",
-            "#0063F7",
-            "#0F9D58",
-            "#8E24AA",
-            "#FB8C00",
-            "#E43676",
-            "#00BFA5",
-            "#4D45EE"
+            "#FFFFFF",
+            "#E53935",
+            "#F57C00",
+            "#F2C200",
+            "#65C41C",
+            "#0FA968",
+            "#00ACC1",
+            "#1E78FF",
+            "#7C3AED",
+            "#EC2F89"
         )
-        assertEquals(8, MaterialYouColorPresets.FloridColorsList.size)
+        assertEquals(10, MaterialYouColorPresets.FloridColorsList.size)
         assertEquals(expectedHexes, MaterialYouColorPresets.FloridColorsList.map { it.seedHex })
-        assertEquals("florid_red", MaterialYouColorPresets.DEFAULT_ID)
-        assertEquals(Color(0xFFF33333), MaterialYouColorPresets.FloridColorsList.first().seedColor)
+        assertEquals("white", MaterialYouColorPresets.DEFAULT_ID)
+        assertEquals(Color(0xFFFFFFFF), MaterialYouColorPresets.FloridColorsList.first().seedColor)
+        assertEquals(10, MaterialYouColorPresets.FloridColorsList.map { it.id }.distinct().size)
+        assertEquals(10, MaterialYouColorPresets.FloridColorsList.map { it.seedHex }.distinct().size)
     }
 
     @Test
-    fun legacyPresetIdsFallBackToFloridRed() {
-        assertEquals("florid_red", MaterialYouColorPresets.getPreset("solarized_dark").id)
-        assertEquals("florid_red", MaterialYouColorPresets.getPreset("tokyo_night").id)
-        assertEquals("florid_red", MaterialYouColorPresets.getPreset("unknown_id").id)
-        assertEquals("florid_blue", MaterialYouColorPresets.getPreset("#0063F7").id)
+    fun legacyPresetIdsFallBackToWhite() {
+        assertEquals("white", MaterialYouColorPresets.getPreset("florid_red").id)
+        assertEquals("white", MaterialYouColorPresets.getPreset("solarized_dark").id)
+        assertEquals("white", MaterialYouColorPresets.getPreset("tokyo_night").id)
+        assertEquals("white", MaterialYouColorPresets.getPreset("unknown_id").id)
+        assertEquals("white", MaterialYouColorPresets.getPreset("#FFFFFF").id)
+        assertEquals("azure", MaterialYouColorPresets.getPreset("#1E78FF").id)
         assertEquals(MaterialYouColorPresets.SYSTEM_DYNAMIC_ID, MaterialYouColorPresets.getPreset("system_dynamic").id)
     }
 
     @Test
     fun pureModePreservesExactPureNeutrals() {
-        val seed = Color(0xFF0063F7)
+        val seed = Color(0xFF1E78FF)
         val pureDark = FloridColorEngine.fromSeed(seed, isDark = true, tintStrength = SurfaceTintStrength.PURE)
         val pureLight = FloridColorEngine.fromSeed(seed, isDark = false, tintStrength = SurfaceTintStrength.PURE)
 
@@ -68,11 +74,11 @@ class FloridColorSystemTest {
 
     @Test
     fun darkModeMatchesReferenceExpressiveBalance() {
-        val pink = FloridColorEngine.fromSeed(Color(0xFFE43676), isDark = true)
-        val purple = FloridColorEngine.fromSeed(Color(0xFF8E24AA), isDark = true)
-        val red = FloridColorEngine.fromSeed(Color(0xFFF33333), isDark = true)
+        val magenta = FloridColorEngine.fromSeed(Color(0xFFEC2F89), isDark = true)
+        val violet = FloridColorEngine.fromSeed(Color(0xFF7C3AED), isDark = true)
+        val scarlet = FloridColorEngine.fromSeed(Color(0xFFE53935), isDark = true)
 
-        listOf("Pink" to pink, "Purple" to purple, "Red" to red).forEach { (name, tokens) ->
+        listOf("Magenta" to magenta, "Violet" to violet, "Scarlet" to scarlet).forEach { (name, tokens) ->
             // Deep tinted background with calmer elevated card (no neon surfaces)
             val bgHsl = FloridHsl.fromColor(tokens.background)
             val cardHsl = FloridHsl.fromColor(tokens.content1)
@@ -107,8 +113,12 @@ class FloridColorSystemTest {
                 val subtleBgChroma = rgbChroma(subtle.background)
                 val balancedBgChroma = rgbChroma(balanced.background)
                 val richBgChroma = rgbChroma(rich.background)
-                assertTrue("${preset.name} (isDark=$isDark): expected balanced bg chroma > subtle", balancedBgChroma > subtleBgChroma)
-                assertTrue("${preset.name} (isDark=$isDark): expected rich bg chroma > balanced", richBgChroma > balancedBgChroma)
+                if (preset.id != MaterialYouColorPresets.DEFAULT_ID) {
+                    assertTrue("${preset.name} (isDark=$isDark): expected balanced bg chroma > subtle", balancedBgChroma > subtleBgChroma)
+                    assertTrue("${preset.name} (isDark=$isDark): expected rich bg chroma > balanced", richBgChroma > balancedBgChroma)
+                } else {
+                    assertEquals("${preset.name} (isDark=$isDark): white should remain neutral across tint strengths", 0f, richBgChroma, 0.001f)
+                }
 
                 assertEquals(0f, rgbChroma(pure.background), 0.001f)
 

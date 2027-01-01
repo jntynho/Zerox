@@ -183,8 +183,6 @@ fun SettingsDisplayLiquidGlassPage(
                     visible = liquidGlassHeaderCircles,
                     label = "liquid_glass_button_style_visibility"
                 ) {
-                    val styleOptions = LiquidGlassButtonStyle.entries
-                    val selectedIndex = styleOptions.indexOf(liquidGlassButtonStyle).coerceAtLeast(0)
                     val isDark = !settingsColors.isLight
 
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -196,7 +194,7 @@ fun SettingsDisplayLiquidGlassPage(
                                 .padding(horizontal = 18.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            // Live side-by-side circular button preview reflecting the active style
+                            // Live side-by-side circular button preview reflecting the Lens glass style
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -233,31 +231,6 @@ fun SettingsDisplayLiquidGlassPage(
                                     )
                                 }
                             }
-
-                            Text(
-                                text = stringResource(id = R.string.settings_liquid_glass_button_style_title),
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontSize = 15.sp,
-                                    lineHeight = 19.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = settingsColors.textPrimary
-                            )
-
-                            SlidingCapsuleTextBar(
-                                labels = remember(styleOptions) { styleOptions.map { it.label } },
-                                selectedIndex = selectedIndex,
-                                onSelectIndex = { index ->
-                                    styleOptions.getOrNull(index)?.let { selected ->
-                                        if (selected != liquidGlassButtonStyle) {
-                                            LiquidGlassAppearancePreferences.setButtonStyle(context, selected)
-                                            onPreferenceChanged()
-                                        }
-                                    }
-                                },
-                                colors = settingsColors,
-                                testTagPrefix = "liquid_glass_button_style"
-                            )
                         }
                     }
                 }

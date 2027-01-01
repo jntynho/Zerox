@@ -85,6 +85,7 @@ import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.rememberSyncedTabPagerState
 import com.example.ui.components.scrollToTopAndReset
 import com.example.ui.components.sharedShimmerBackground
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalVaultPalette
 import com.example.ui.theme.appHeaderBackground
@@ -1513,8 +1514,11 @@ private fun PawchiveCreatorsFilterBottomSheet(
                 Box(
                     modifier = Modifier
                         .height(36.dp)
-                        .clip(CircleShape)
-                        .background(settingsColors.buttonContainer)
+                        .liquidGlassButtonSurface(
+                            isDark = !settingsColors.isLight,
+                            fallbackColor = settingsColors.buttonContainer,
+                            shape = CircleShape
+                        )
                         .clickable {
                             onReset()
                             animatedDismiss()
@@ -1613,8 +1617,11 @@ private fun PawchivePostsFilterBottomSheet(
                 Box(
                     modifier = Modifier
                         .height(36.dp)
-                        .clip(CircleShape)
-                        .background(settingsColors.buttonContainer)
+                        .liquidGlassButtonSurface(
+                            isDark = !settingsColors.isLight,
+                            fallbackColor = settingsColors.buttonContainer,
+                            shape = CircleShape
+                        )
                         .clickable {
                             onReset()
                             animatedDismiss()

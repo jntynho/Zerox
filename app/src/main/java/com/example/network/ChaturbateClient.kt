@@ -1,28 +1,28 @@
 package com.example.network
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import java.net.URLDecoder
 import java.util.Locale
-import java.util.UUID
-import java.util.concurrent.TimeUnit
 
 /**
  * OkHttp + Jsoup client for Chaturbate Women live streams (`https://chaturbate.com/female-cams/`).
  * - Strictly filters to Women (`gender == "f"`).
  * - Fetches ALL available HLS stream variants directly from the server's `.m3u8` master playlist
  *   without skipping or capping any quality.
- * - Connects to room real-time chat via OkHttp WebSocket when push credentials are provided.
+ * - Uses bounded parallel requests for live-status checks and avoids unnecessary HTML/chat requests.
  */
 object ChaturbateClient {
     const val BASE_URL = "https://chaturbate.com"
@@ -30,25 +30,51 @@ object ChaturbateClient {
     private const val ROOM_LIST_API = "$BASE_URL/api/ts/roomlist/room-list/"
     private const val CHAT_CONTEXT_API = "$BASE_URL/api/chatvideocontext/"
     private const val EDGE_HLS_AJAX = "$BASE_URL/get_edge_hls_url_ajax/"
-    private const val PUSH_AUTH_API = "$BASE_URL/push_service/auth/"
     const val DEFAULT_PAGE_SIZE = 60
+    const val VIEWERS_INITIAL_PAGE_SIZE = 90
+    private const val STATUS_CHECK_CONCURRENCY = 6
+
+    private val NON_PUBLIC_STATUSES = setOf(
+        "offline", "private", "group", "away", "hidden", "banned", "deleted", "nonexistent"
+    )
+
+    private val FEMALE_GENDER_VALUES = setOf("f", "female", "woman", "women")
 
     private val client: OkHttpClient
         get() = NetworkClient.okHttpClient
 
-    private val wsClient: OkHttpClient by lazy {
-        NetworkClient.okHttpClient.newBuilder()
-            .readTimeout(0, TimeUnit.MILLISECONDS)
-            .pingInterval(20, TimeUnit.SECONDS)
-            .build()
-    }
-
     fun defaultHeaders(referer: String = FEMALE_CAMS_URL): Map<String, String> = mapOf(
         "User-Agent" to NetworkClient.DEFAULT_BROWSER_UA,
+        "Accept" to "*/*",
         "Referer" to referer,
         "Origin" to BASE_URL,
-        "Accept-Language" to "en-US,en;q=0.9"
+        "Accept-Language" to "en-US,en;q=0.9",
+        "Sec-Ch-Ua" to "\"Chromium\";v=\"128\", \"Not;A=Brand\";v=\"24\", \"Google Chrome\";v=\"128\"",
+        "Sec-Ch-Ua-Mobile" to "?0",
+        "Sec-Ch-Ua-Platform" to "\"Windows\"",
+        "Sec-Fetch-Dest" to "empty",
+        "Sec-Fetch-Mode" to "cors",
+        "Sec-Fetch-Site" to "cross-site"
     )
+
+    private data class PlaylistProbeResult(
+        val statusCode: Int,
+        val body: String
+    ) {
+        val isValidM3u8: Boolean
+            get() = statusCode in 200..299 && body.trimStart().startsWith("#EXTM3U")
+    }
+
+    private fun isPubliclyWatchable(roomStatus: String, hasHlsSource: Boolean): Boolean {
+        if (!hasHlsSource) return false
+        val normalized = roomStatus.trim().lowercase(Locale.US)
+        return normalized !in NON_PUBLIC_STATUSES
+    }
+
+    private fun isFemaleGender(raw: String): Boolean {
+        val normalized = raw.trim().lowercase(Locale.US)
+        return normalized.isBlank() || normalized in FEMALE_GENDER_VALUES
+    }
 
     /**
      * Fetches paginated live Women rooms only (`genders=f`).
@@ -61,16 +87,17 @@ object ChaturbateClient {
     ): Result<ChaturbateRoomPage> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanQuery = query.trim()
+            val effectiveLimit = limit.coerceIn(12, 90)
             val apiResult = fetchRoomsViaApi(
                 offset = offset.coerceAtLeast(0),
-                limit = limit.coerceIn(12, 90),
+                limit = effectiveLimit,
                 sortMode = sortMode,
                 query = cleanQuery
             )
             if (apiResult != null && (apiResult.rooms.isNotEmpty() || offset > 0 || cleanQuery.isNotEmpty())) {
                 return@runCatching apiResult
             }
-            val pageNumber = (offset / limit.coerceAtLeast(1)) + 1
+            val pageNumber = (offset / effectiveLimit.coerceAtLeast(1)) + 1
             fetchRoomsViaHtmlFallback(page = pageNumber, query = cleanQuery, sortMode = sortMode)
         }
     }
@@ -113,12 +140,15 @@ object ChaturbateClient {
                 for (i in 0 until roomsArr.length()) {
                     val obj = roomsArr.optJSONObject(i) ?: continue
                     val room = parseRoomJson(obj) ?: continue
-                    // Enforce strict Women-only filtering
                     if (room.gender.equals("f", ignoreCase = true)) {
                         parsed.add(room)
                     }
                 }
-                val sorted = applyLocalSort(parsed, sortMode)
+                val sorted = if (query.isBlank() && sortMode == ChaturbateSortMode.VIEWERS) {
+                    parsed.sortedByDescending { it.viewerCount }
+                } else {
+                    parsed
+                }
                 val nextOffset = offset + roomsArr.length()
                 ChaturbateRoomPage(
                     rooms = sorted,
@@ -243,7 +273,12 @@ object ChaturbateClient {
                     )
                 )
             }
-            val sorted = applyLocalSort(rooms, sortMode)
+            val sorted = when {
+                query.isNotBlank() -> rooms
+                sortMode == ChaturbateSortMode.VIEWERS -> rooms.sortedByDescending { it.viewerCount }
+                sortMode == ChaturbateSortMode.RANDOMIZED -> rooms.shuffled()
+                else -> rooms
+            }
             val hasMore = doc.selectFirst("a.next.endless_page_link, a.next") != null
             ChaturbateRoomPage(
                 rooms = sorted,
@@ -254,29 +289,40 @@ object ChaturbateClient {
         }
     }
 
-    private fun applyLocalSort(rooms: List<ChaturbateRoom>, sortMode: ChaturbateSortMode): List<ChaturbateRoom> =
-        when (sortMode) {
-            ChaturbateSortMode.VIEWERS -> rooms.sortedByDescending { it.viewerCount }
-            ChaturbateSortMode.RANDOMIZED -> rooms.shuffled()
-            ChaturbateSortMode.POPULAR -> rooms
-        }
-
     /**
-     * Checks live status & latest metadata for a list of followed Women usernames.
+     * Checks live status for ALL followed usernames using bounded parallel requests.
+     * Reports network failures separately so callers never falsely flip live creators to offline.
      */
-    suspend fun fetchLiveStatusForUsernames(usernames: List<String>): Map<String, ChaturbateRoom> =
+    suspend fun fetchLiveStatus(usernames: List<String>): ChaturbateLiveStatusResult =
         withContext(Dispatchers.IO) {
             val clean = usernames.map { it.trim().lowercase(Locale.US) }.filter { it.isNotEmpty() }.distinct()
-            if (clean.isEmpty()) return@withContext emptyMap()
-            val result = LinkedHashMap<String, ChaturbateRoom>()
-            for (username in clean.take(40)) {
-                val ctx = fetchChatVideoContext(username) ?: continue
+            if (clean.isEmpty()) return@withContext ChaturbateLiveStatusResult(emptyMap(), emptySet())
+
+            val semaphore = Semaphore(STATUS_CHECK_CONCURRENCY)
+            val outcomes = coroutineScope {
+                clean.map { username ->
+                    async {
+                        semaphore.withPermit {
+                            val ctxResult = fetchChatVideoContextResult(username)
+                            username to ctxResult
+                        }
+                    }
+                }.awaitAll()
+            }
+
+            val liveRooms = LinkedHashMap<String, ChaturbateRoom>()
+            val failed = LinkedHashSet<String>()
+            for ((username, ctxResult) in outcomes) {
+                val ctx = ctxResult.getOrElse {
+                    failed.add(username)
+                    continue
+                } ?: continue
                 val status = ctx.optString("room_status").trim().lowercase(Locale.US)
-                val isOnline = status == "public" || ctx.optString("hls_source").isNotBlank()
-                if (isOnline) {
+                val hasHls = ctx.optString("hls_source").isNotBlank()
+                if (isPubliclyWatchable(status, hasHls)) {
                     val viewerCount = ctx.optInt("num_viewers", ctx.optInt("num_users", 0)).coerceAtLeast(0)
                     val subject = cleanHtmlText(ctx.optString("room_title"))
-                    result[username] = ChaturbateRoom(
+                    liveRooms[username] = ChaturbateRoom(
                         username = username,
                         displayName = ctx.optString("broadcaster_username").trim().ifBlank { username },
                         subject = subject,
@@ -291,53 +337,71 @@ object ChaturbateClient {
                     )
                 }
             }
-            result
+            ChaturbateLiveStatusResult(liveRooms = liveRooms, failedUsernames = failed)
         }
 
     /**
-     * Looks up a Chaturbate creator directly by username/handle via `/api/chatvideocontext/{slug}/`
-     * (works for both **live** and **offline** rooms), and merges any matching live rooms.
+     * Performs a single direct handle lookup via `/api/chatvideocontext/{slug}/` (works for live & offline).
+     * Respects Women-only filtering when the API includes a broadcaster gender field.
      */
-    suspend fun searchCreators(
-        query: String,
-        matchingLiveRooms: List<ChaturbateRoom> = emptyList(),
-        localFollowedUsernames: Set<String> = emptySet()
-    ): List<ChaturbateCreatorSearchResult> = withContext(Dispatchers.IO) {
-        val raw = query.trim().removePrefix("@").trim()
-        if (raw.isBlank()) return@withContext emptyList()
-        val lower = raw.lowercase(Locale.US)
-        val merged = LinkedHashMap<String, ChaturbateCreatorSearchResult>()
+    suspend fun lookupCreatorByHandle(query: String): ChaturbateCreatorSearchResult? =
+        withContext(Dispatchers.IO) {
+            val raw = query.trim().removePrefix("@").trim().lowercase(Locale.US)
+            val slugCandidate = raw.replace(Regex("[^a-z0-9_]"), "")
+            if (slugCandidate.length !in 2..32) return@withContext null
 
-        // 1. Direct handle/username lookup (finds OFFLINE creators too!)
-        val slugCandidate = lower.replace(Regex("[^a-z0-9_]"), "")
-        if (slugCandidate.length >= 2 && slugCandidate.length <= 32) {
-            val ctx = fetchChatVideoContext(slugCandidate)
-            if (ctx != null) {
-                val roomStatus = ctx.optString("room_status").trim().lowercase(Locale.US)
-                val resolvedUsername = ctx.optString("broadcaster_username").trim().ifBlank { slugCandidate }
-                val hasError = ctx.optString("error").isNotBlank() ||
-                    roomStatus == "nonexistent" ||
-                    roomStatus == "banned" ||
-                    roomStatus == "deleted"
-                if (!hasError && resolvedUsername.isNotBlank()) {
-                    val isOnline = roomStatus == "public" || ctx.optString("hls_source").isNotBlank()
-                    val viewerCount = ctx.optInt("num_viewers", ctx.optInt("num_users", 0)).coerceAtLeast(0)
-                    merged[resolvedUsername.lowercase(Locale.US)] = ChaturbateCreatorSearchResult(
-                        username = resolvedUsername,
-                        displayName = resolvedUsername,
-                        isOnline = isOnline,
-                        viewerCount = if (isOnline) viewerCount else 0,
-                        secondsOnline = if (isOnline) ctx.optLong("seconds_online", ctx.optLong("uptime", 0L)).coerceAtLeast(0L) else 0L,
-                        followersCount = ctx.optInt("num_followers", -1).takeIf { it >= 0 },
-                        currentShow = roomStatus.ifBlank { if (isOnline) "public" else "offline" },
-                        imageUrl = "https://thumb.live.mmcdn.com/riw/$resolvedUsername.jpg",
-                        roomUrl = "$BASE_URL/$resolvedUsername/"
-                    )
-                }
-            }
+            val ctx = fetchChatVideoContext(slugCandidate) ?: return@withContext null
+            val roomStatus = ctx.optString("room_status").trim().lowercase(Locale.US)
+            val resolvedUsername = ctx.optString("broadcaster_username").trim().ifBlank { slugCandidate }
+            val hasError = ctx.optString("error").isNotBlank() ||
+                roomStatus == "nonexistent" ||
+                roomStatus == "banned" ||
+                roomStatus == "deleted"
+            if (hasError || resolvedUsername.isBlank()) return@withContext null
+
+            val ctxGender = ctx.optString("broadcaster_gender")
+                .ifBlank { ctx.optString("gender") }
+                .trim()
+                .lowercase(Locale.US)
+            if (!isFemaleGender(ctxGender)) return@withContext null
+
+            val hasHls = ctx.optString("hls_source").isNotBlank()
+            val isOnline = isPubliclyWatchable(roomStatus, hasHls)
+            val viewerCount = ctx.optInt("num_viewers", ctx.optInt("num_users", 0)).coerceAtLeast(0)
+            ChaturbateCreatorSearchResult(
+                username = resolvedUsername,
+                displayName = resolvedUsername,
+                gender = "f",
+                isOnline = isOnline,
+                viewerCount = if (isOnline) viewerCount else 0,
+                secondsOnline = if (isOnline) ctx.optLong("seconds_online", ctx.optLong("uptime", 0L)).coerceAtLeast(0L) else 0L,
+                followersCount = ctx.optInt("num_followers", -1).takeIf { it >= 0 },
+                currentShow = roomStatus.ifBlank { if (isOnline) "public" else "offline" },
+                imageUrl = "https://thumb.live.mmcdn.com/riw/$resolvedUsername.jpg",
+                roomUrl = "$BASE_URL/$resolvedUsername/"
+            )
         }
 
-        // 2. Include matching live Women rooms from the roomlist API
+    /**
+     * Merges a single direct lookup result with matching live Women rooms and locally followed creators
+     * strictly in memory (zero extra network requests).
+     */
+    fun mergeCreatorResults(
+        query: String,
+        directResult: ChaturbateCreatorSearchResult?,
+        matchingLiveRooms: List<ChaturbateRoom>,
+        localFollowedUsernames: Set<String>
+    ): List<ChaturbateCreatorSearchResult> {
+        val raw = query.trim().removePrefix("@").trim()
+        if (raw.isBlank()) return emptyList()
+        val lower = raw.lowercase(Locale.US)
+        val slugCandidate = lower.replace(Regex("[^a-z0-9_]"), "")
+        val merged = LinkedHashMap<String, ChaturbateCreatorSearchResult>()
+
+        if (directResult != null && isFemaleGender(directResult.gender)) {
+            merged[directResult.username.lowercase(Locale.US)] = directResult
+        }
+
         matchingLiveRooms
             .filter { room ->
                 room.gender.equals("f", ignoreCase = true) && (
@@ -352,6 +416,7 @@ object ChaturbateClient {
                 merged[key] = ChaturbateCreatorSearchResult(
                     username = room.username,
                     displayName = room.displayName.ifBlank { room.username },
+                    gender = "f",
                     isOnline = true,
                     viewerCount = room.viewerCount,
                     secondsOnline = room.secondsOnline,
@@ -362,7 +427,6 @@ object ChaturbateClient {
                 )
             }
 
-        // 3. Include locally followed creators matching the query (even if offline & not returned by API)
         localFollowedUsernames
             .filter { it.lowercase(Locale.US).contains(lower) }
             .forEach { uname ->
@@ -371,6 +435,7 @@ object ChaturbateClient {
                     merged[key] = ChaturbateCreatorSearchResult(
                         username = uname,
                         displayName = uname,
+                        gender = "f",
                         isOnline = false,
                         currentShow = "offline",
                         imageUrl = "https://thumb.live.mmcdn.com/riw/$uname.jpg",
@@ -379,7 +444,7 @@ object ChaturbateClient {
                 }
             }
 
-        merged.values.sortedWith(
+        return merged.values.sortedWith(
             compareByDescending<ChaturbateCreatorSearchResult> { it.username.equals(slugCandidate, ignoreCase = true) }
                 .thenByDescending { it.isOnline }
                 .thenByDescending { it.username.lowercase(Locale.US).startsWith(lower) }
@@ -388,37 +453,44 @@ object ChaturbateClient {
     }
 
     /**
-     * Resolves a room's live HLS master playlist, parses **every single quality variant**
-     * without exception, and gathers chat/WebSocket parameters.
+     * Resolves a room's live HLS master playlist and parses **every single quality variant**
+     * without exception. Skips chat/push auth and unnecessary HTML fetches.
      */
     suspend fun fetchRoomDetails(room: ChaturbateRoom): Result<ChaturbateRoomDetails> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val username = room.username.trim()
                 val roomUrl = "$BASE_URL/$username/"
-                val headers = defaultHeaders(referer = roomUrl)
+                val roomHeaders = defaultHeaders(referer = roomUrl)
+                val rootHeaders = defaultHeaders(referer = "$BASE_URL/")
 
                 val ctx = fetchChatVideoContext(username)
-                val csrfToken = extractCsrfToken(roomUrl)
                 val htmlDossier = if (ctx == null || ctx.optString("hls_source").isBlank()) {
                     fetchInitialRoomDossier(roomUrl)
                 } else {
                     null
                 }
 
-                var hlsMasterUrl = ctx?.optString("hls_source").orEmpty().trim()
-                    .ifBlank { htmlDossier?.optString("hls_source").orEmpty().trim() }
+                val ctxHls = unescapeJsonUrl(ctx?.optString("hls_source").orEmpty())
+                val dossierHls = unescapeJsonUrl(htmlDossier?.optString("hls_source").orEmpty())
 
-                if (hlsMasterUrl.isBlank()) {
-                    hlsMasterUrl = fetchEdgeHlsUrlAjax(username, roomUrl, csrfToken)
+                val rawCandidates = linkedSetOf<String>()
+                if (ctxHls.isNotBlank()) rawCandidates.add(ctxHls)
+                if (dossierHls.isNotBlank()) rawCandidates.add(dossierHls)
+
+                var fetchedEdgeAjax = false
+                if (rawCandidates.isEmpty()) {
+                    fetchedEdgeAjax = true
+                    val csrfToken = extractCsrfToken(roomUrl)
+                    val ajaxUrl = unescapeJsonUrl(fetchEdgeHlsUrlAjax(username, roomUrl, csrfToken))
+                    if (ajaxUrl.isNotBlank()) rawCandidates.add(ajaxUrl)
                 }
-                hlsMasterUrl = unescapeJsonUrl(hlsMasterUrl)
 
                 val roomStatus = ctx?.optString("room_status").orEmpty()
                     .ifBlank { htmlDossier?.optString("room_status").orEmpty() }
-                    .ifBlank { if (hlsMasterUrl.isNotBlank()) "public" else "offline" }
+                    .ifBlank { if (rawCandidates.isNotEmpty()) "public" else "offline" }
                     .lowercase(Locale.US)
-                val isOnline = hlsMasterUrl.isNotBlank() && roomStatus != "offline"
+                val isOnline = isPubliclyWatchable(roomStatus, rawCandidates.isNotEmpty())
 
                 val topic = cleanHtmlText(
                     ctx?.optString("room_title").orEmpty()
@@ -429,24 +501,59 @@ object ChaturbateClient {
                     ?: ctx?.optInt("num_users", -1)?.takeIf { it >= 0 }
                     ?: room.viewerCount
 
-                val variants = if (isOnline && hlsMasterUrl.isNotBlank()) {
-                    fetchAndParseAllHlsQualities(hlsMasterUrl, headers)
-                } else {
-                    emptyList()
+                var resolvedMasterUrl = ""
+                var winningHeaders = roomHeaders
+                var variants: List<ChaturbateQualityVariant> = emptyList()
+                val attemptedUrls = linkedSetOf<String>()
+                val allExpandedCandidates = linkedSetOf<String>()
+
+                fun tryResolveFrom(baseUrls: Collection<String>): Boolean {
+                    for (raw in baseUrls) {
+                        for (candidate in buildPlaylistCandidates(raw)) {
+                            allExpandedCandidates.add(candidate)
+                            if (!attemptedUrls.add(candidate)) continue
+
+                            val roomProbe = probeMasterPlaylist(candidate, roomHeaders)
+                            if (roomProbe.isValidM3u8) {
+                                resolvedMasterUrl = candidate
+                                winningHeaders = roomHeaders
+                                variants = parseHlsMasterPlaylist(candidate, roomProbe.body)
+                                return true
+                            }
+
+                            if (roomProbe.statusCode == 403 || roomProbe.statusCode == 401) {
+                                val rootProbe = probeMasterPlaylist(candidate, rootHeaders)
+                                if (rootProbe.isValidM3u8) {
+                                    resolvedMasterUrl = candidate
+                                    winningHeaders = rootHeaders
+                                    variants = parseHlsMasterPlaylist(candidate, rootProbe.body)
+                                    return true
+                                }
+                            }
+                        }
+                    }
+                    return false
                 }
 
-                val roomUid = ctx?.optString("room_uid").orEmpty()
-                    .ifBlank { htmlDossier?.optString("room_uid").orEmpty() }
-                    .ifBlank { null }
-                val chatChannel = ctx?.optString("broadcaster_username").orEmpty()
-                    .ifBlank { username }
-                val initialMessages = extractInitialMessages(ctx, htmlDossier)
-                val wsInfo = fetchPushServiceAuth(
-                    roomUid = roomUid,
-                    broadcaster = chatChannel,
-                    roomUrl = roomUrl,
-                    csrfToken = csrfToken
-                )
+                if (isOnline) {
+                    val resolvedInitial = tryResolveFrom(rawCandidates)
+                    if (!resolvedInitial && !fetchedEdgeAjax) {
+                        val csrfToken = extractCsrfToken(roomUrl)
+                        val freshAjaxUrl = unescapeJsonUrl(fetchEdgeHlsUrlAjax(username, roomUrl, csrfToken))
+                        if (freshAjaxUrl.isNotBlank()) {
+                            rawCandidates.add(freshAjaxUrl)
+                            tryResolveFrom(listOf(freshAjaxUrl))
+                        }
+                    }
+                }
+
+                val fallbackUrls = allExpandedCandidates
+                    .filter { it.isNotBlank() && it != resolvedMasterUrl }
+                    .let { others ->
+                        val standard = others.filter { it.contains("playlist.m3u8", ignoreCase = true) }
+                        val rest = others.filterNot { it.contains("playlist.m3u8", ignoreCase = true) }
+                        (standard + rest).distinct()
+                    }
 
                 val updatedRoom = room.copy(
                     subject = topic,
@@ -461,19 +568,18 @@ object ChaturbateClient {
                     currentShow = roomStatus,
                     topic = topic,
                     viewerCount = viewerCount,
-                    hlsMasterUrl = hlsMasterUrl,
+                    hlsMasterUrl = resolvedMasterUrl,
                     variants = variants,
-                    headers = headers,
-                    initialMessages = initialMessages,
-                    websocketUrl = wsInfo.first,
-                    websocketAuthToken = wsInfo.second,
-                    chatChannel = wsInfo.third ?: chatChannel,
-                    roomUid = roomUid
+                    headers = winningHeaders,
+                    fallbackStreamUrls = fallbackUrls
                 )
             }
         }
 
-    private fun fetchChatVideoContext(username: String): JSONObject? {
+    private fun fetchChatVideoContext(username: String): JSONObject? =
+        fetchChatVideoContextResult(username).getOrNull()
+
+    private fun fetchChatVideoContextResult(username: String): Result<JSONObject?> = runCatching {
         val req = Request.Builder()
             .url("$CHAT_CONTEXT_API$username/")
             .header("User-Agent", NetworkClient.DEFAULT_BROWSER_UA)
@@ -481,13 +587,16 @@ object ChaturbateClient {
             .header("Referer", "$BASE_URL/$username/")
             .header("X-Requested-With", "XMLHttpRequest")
             .build()
-        return runCatching {
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val body = resp.body?.string().orEmpty()
-                if (body.trimStart().startsWith("{")) JSONObject(body) else null
+        client.newCall(req).execute().use { resp ->
+            if (resp.code == 404 || resp.code == 403 || resp.code == 410) {
+                return@use null
             }
-        }.getOrNull()
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("HTTP ${resp.code}")
+            }
+            val body = resp.body?.string().orEmpty()
+            if (body.trimStart().startsWith("{")) JSONObject(body) else null
+        }
     }
 
     private fun fetchInitialRoomDossier(roomUrl: String): JSONObject? {
@@ -541,13 +650,44 @@ object ChaturbateClient {
         }.getOrDefault("")
     }
 
-    /**
-     * Downloads the HLS master playlist and extracts **ALL** `#EXT-X-STREAM-INF` variants
-     * (never filtering or truncating any quality). Keeps `"Auto"` pointing to the master playlist.
-     */
-    internal fun fetchAndParseAllHlsQualities(
+    private fun buildPlaylistCandidates(rawUrl: String): List<String> {
+        val clean = unescapeJsonUrl(rawUrl)
+        if (clean.isBlank()) return emptyList()
+        val list = mutableListOf(clean)
+        val lower = clean.lowercase(Locale.US)
+        when {
+            lower.contains("/playlist_sfm4s.m3u8") -> {
+                list.add(clean.replace(Regex("/playlist_sfm4s\\.m3u8", RegexOption.IGNORE_CASE), "/playlist.m3u8"))
+            }
+            lower.contains("/llhls.m3u8") -> {
+                list.add(clean.replace(Regex("/llhls\\.m3u8", RegexOption.IGNORE_CASE), "/playlist.m3u8"))
+            }
+        }
+        return list.distinct()
+    }
+
+    private fun probeMasterPlaylist(
         masterUrl: String,
         headers: Map<String, String>
+    ): PlaylistProbeResult {
+        val effectiveHeaders = com.example.ui.components.OkHttpMediaDataSource.buildEffectiveHeaders(
+            requestUrl = masterUrl,
+            userAgent = NetworkClient.DEFAULT_BROWSER_UA,
+            defaultHeaders = headers
+        )
+        val reqBuilder = Request.Builder().url(masterUrl)
+        effectiveHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
+        return runCatching {
+            NetworkClient.mediaHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                val body = if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+                PlaylistProbeResult(statusCode = resp.code, body = body)
+            }
+        }.getOrDefault(PlaylistProbeResult(statusCode = -1, body = ""))
+    }
+
+    private fun parseHlsMasterPlaylist(
+        masterUrl: String,
+        playlistText: String
     ): List<ChaturbateQualityVariant> {
         val results = mutableListOf(
             ChaturbateQualityVariant(
@@ -557,15 +697,6 @@ object ChaturbateClient {
                 isAuto = true
             )
         )
-
-        val reqBuilder = Request.Builder().url(masterUrl)
-        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
-        val playlistText = runCatching {
-            client.newCall(reqBuilder.build()).execute().use { resp ->
-                if (!resp.isSuccessful) return@use ""
-                resp.body?.string().orEmpty()
-            }
-        }.getOrDefault("")
 
         if (playlistText.isBlank()) return results
 
@@ -625,7 +756,6 @@ object ChaturbateClient {
             i++
         }
 
-        // Deduplicate strictly identical URLs while preserving EVERY distinct quality variant
         val distinctSorted = parsedVariants
             .distinctBy { "${it.width}x${it.height}_${it.fps.toInt()}_${it.bandwidthBps}_${it.url}" }
             .sortedWith(
@@ -634,13 +764,12 @@ object ChaturbateClient {
                     .thenByDescending { it.bandwidthBps }
             )
 
-        // Ensure unique human-readable labels when two variants share the same resolution (e.g. different bitrates)
         val labelCounts = distinctSorted.groupingBy { it.label }.eachCount()
         val seenLabels = HashMap<String, Int>()
         val finalVariants = distinctSorted.map { variant ->
             if ((labelCounts[variant.label] ?: 0) > 1 && variant.bandwidthBps > 0L) {
                 val mbps = variant.bandwidthBps / 1000f
-                val suffix = if (mbps >= 1000f) "${"%.1f".format(mbps / 1000f)}M" else "${mbps.toInt()}k"
+                val suffix = if (mbps >= 1000f) String.format(Locale.US, "%.1fM", mbps / 1000f) else "${mbps.toInt()}k"
                 val count = (seenLabels[variant.label] ?: 0) + 1
                 seenLabels[variant.label] = count
                 variant.copy(label = "${variant.label} ($suffix)")
@@ -660,191 +789,6 @@ object ChaturbateClient {
             return "${height}p$fpsSuffix"
         }
         return if (bandwidthBps > 0L) "${bandwidthBps / 1000L} kbps" else "Stream"
-    }
-
-    private fun extractInitialMessages(ctx: JSONObject?, dossier: JSONObject?): List<ChaturbateChatMessage> {
-        val list = mutableListOf<ChaturbateChatMessage>()
-        val topic = cleanHtmlText(
-            ctx?.optString("room_title").orEmpty()
-                .ifBlank { dossier?.optString("room_title").orEmpty() }
-        )
-        if (topic.isNotBlank()) {
-            list.add(
-                ChaturbateChatMessage(
-                    id = "topic_${topic.hashCode()}",
-                    username = "Room Topic",
-                    text = topic,
-                    isSystem = true
-                )
-            )
-        }
-        val notice = cleanHtmlText(
-            ctx?.optString("welcome_message").orEmpty()
-                .ifBlank { dossier?.optString("welcome_message").orEmpty() }
-        )
-        if (notice.isNotBlank() && notice != topic) {
-            list.add(
-                ChaturbateChatMessage(
-                    id = "welcome_${notice.hashCode()}",
-                    username = "Notice",
-                    text = notice,
-                    isSystem = true
-                )
-            )
-        }
-        return list
-    }
-
-    private fun fetchPushServiceAuth(
-        roomUid: String?,
-        broadcaster: String,
-        roomUrl: String,
-        csrfToken: String?
-    ): Triple<String?, String?, String?> {
-        val formBuilder = FormBody.Builder()
-            .add("backend", "a")
-            .add("presence_id", "guest_${UUID.randomUUID().toString().take(8)}")
-        if (!roomUid.isNullOrBlank()) {
-            formBuilder.add("room_uid", roomUid)
-        }
-        val reqBuilder = Request.Builder()
-            .url(PUSH_AUTH_API)
-            .post(formBuilder.build())
-            .header("User-Agent", NetworkClient.DEFAULT_BROWSER_UA)
-            .header("Accept", "application/json, text/plain, */*")
-            .header("Referer", roomUrl)
-            .header("Origin", BASE_URL)
-            .header("X-Requested-With", "XMLHttpRequest")
-        if (!csrfToken.isNullOrBlank()) {
-            reqBuilder.header("X-CSRFToken", csrfToken)
-        }
-        return runCatching {
-            client.newCall(reqBuilder.build()).execute().use { resp ->
-                if (!resp.isSuccessful) return Triple(null, null, null)
-                val body = resp.body?.string().orEmpty()
-                if (!body.trimStart().startsWith("{")) return Triple(null, null, null)
-                val json = JSONObject(body)
-                val wsUrl = json.optString("url")
-                    .ifBlank { json.optString("ws_url") }
-                    .ifBlank { json.optString("endpoint") }
-                    .takeIf { it.startsWith("ws://") || it.startsWith("wss://") }
-                val token = json.optString("token")
-                    .ifBlank { json.optString("auth") }
-                    .ifBlank { json.optString("auth_token") }
-                    .takeIf { it.isNotBlank() }
-                val channel = json.optString("channel")
-                    .ifBlank { if (!roomUid.isNullOrBlank()) "RoomMessageTopic:$roomUid" else broadcaster }
-                Triple(wsUrl, token, channel)
-            }
-        }.getOrDefault(Triple(null, null, null))
-    }
-
-    /**
-     * Opens a live WebSocket listener for room chat messages when push credentials are available.
-     * Gracefully reports connection states and never throws on guest/restricted sockets.
-     */
-    fun openChatSocket(
-        details: ChaturbateRoomDetails,
-        onStateChange: (ChaturbateChatConnectionState) -> Unit,
-        onMessage: (ChaturbateChatMessage) -> Unit
-    ): WebSocket? {
-        val wsUrl = details.websocketUrl?.takeIf { it.startsWith("ws://") || it.startsWith("wss://") }
-        if (wsUrl == null) {
-            onStateChange(ChaturbateChatConnectionState.UNAVAILABLE)
-            return null
-        }
-
-        onStateChange(ChaturbateChatConnectionState.CONNECTING)
-        val req = Request.Builder()
-            .url(wsUrl)
-            .header("User-Agent", NetworkClient.DEFAULT_BROWSER_UA)
-            .header("Origin", BASE_URL)
-            .build()
-
-        return runCatching {
-            wsClient.newWebSocket(req, object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) {
-                    onStateChange(ChaturbateChatConnectionState.LIVE)
-                    val token = details.websocketAuthToken
-                    if (!token.isNullOrBlank()) {
-                        val connectFrame = JSONObject().apply {
-                            put("id", 1)
-                            put("connect", JSONObject().apply { put("token", token) })
-                        }
-                        webSocket.send(connectFrame.toString())
-                    }
-                    val channel = details.chatChannel
-                    if (!channel.isNullOrBlank()) {
-                        val subFrame = JSONObject().apply {
-                            put("id", 2)
-                            put("subscribe", JSONObject().apply { put("channel", channel) })
-                        }
-                        webSocket.send(subFrame.toString())
-                    }
-                }
-
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    parseChatFrame(text, details.room.username).forEach(onMessage)
-                }
-
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    onStateChange(ChaturbateChatConnectionState.UNAVAILABLE)
-                }
-
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    onStateChange(ChaturbateChatConnectionState.IDLE)
-                }
-            })
-        }.getOrNull()
-    }
-
-    private fun parseChatFrame(raw: String, broadcasterUsername: String): List<ChaturbateChatMessage> {
-        val out = mutableListOf<ChaturbateChatMessage>()
-        val chunks = raw.lineSequence().map { it.trim() }.filter { it.startsWith("{") }
-        for (chunk in chunks) {
-            runCatching {
-                val json = JSONObject(chunk)
-                val pubData = json.optJSONObject("push")
-                    ?.optJSONObject("pub")
-                    ?.optJSONObject("data")
-                    ?: json.optJSONObject("data")
-                    ?: json
-
-                val msgText = cleanHtmlText(
-                    pubData.optString("message")
-                        .ifBlank { pubData.optString("text") }
-                        .ifBlank { pubData.optString("msg") }
-                )
-                if (msgText.isBlank()) return@runCatching
-
-                val userObj = pubData.optJSONObject("user")
-                val sender = userObj?.optString("username")?.trim().orEmpty()
-                    .ifBlank { pubData.optString("username").trim() }
-                    .ifBlank { pubData.optString("from_user").trim() }
-                    .ifBlank { "Guest" }
-                val isBroadcaster = sender.equals(broadcasterUsername, ignoreCase = true) ||
-                    userObj?.optBoolean("isBroadcaster", false) == true
-                val isMod = userObj?.optBoolean("isMod", false) == true
-                val tipAmount = pubData.optInt("amount", pubData.optInt("tip_amount", 0))
-                val isTip = tipAmount > 0 || pubData.optString("type").contains("tip", ignoreCase = true)
-                val color = pubData.optString("color").ifBlank { userObj?.optString("color").orEmpty() }
-                    .takeIf { it.startsWith("#") && (it.length == 7 || it.length == 4) }
-
-                out.add(
-                    ChaturbateChatMessage(
-                        id = pubData.optString("id").ifBlank { UUID.randomUUID().toString() },
-                        username = sender,
-                        text = msgText,
-                        colorHex = color,
-                        isBroadcaster = isBroadcaster,
-                        isModerator = isMod,
-                        isTip = isTip,
-                        tipAmount = tipAmount.coerceAtLeast(0)
-                    )
-                )
-            }
-        }
-        return out
     }
 
     private fun cleanHtmlText(raw: String): String {

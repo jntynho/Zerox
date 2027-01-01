@@ -28,8 +28,8 @@ import java.util.Locale
  *    (such as Pornhub `ipa=<IPv4>` signed HLS/MP4 streams) never fail with HTTP 403/410
  *    due to dual-stack IPv6 vs IPv4 mismatches.
  * 2. Uses HTTP/2, OkHttp's TLS/ALPN stack, and the shared ConnectionPool for fast HLS segments.
- * 3. Applies host-scoped header hygiene (e.g. guaranteeing Referer/Origin on Pornhub CDN hosts
- *    while never leaking `www.pornhub.com` session cookies to `*.phncdn.com`).
+ * 3. Applies host-scoped header hygiene (e.g. guaranteeing Referer/Origin on Pornhub & Chaturbate
+ *    CDN hosts while never leaking site session cookies cross-domain to edge servers).
  */
 @OptIn(UnstableApi::class)
 class OkHttpMediaDataSource(
@@ -342,9 +342,34 @@ class OkHttpMediaDataSource(
         }
 
         /**
+         * Returns true if the URL belongs to a Chaturbate media CDN host where
+         * `chaturbate.com` session cookies should NOT be forwarded cross-domain and
+         * Chromium CORS/fetch headers should match the API request fingerprint.
+         */
+        fun isChaturbateCdnHost(url: String): Boolean {
+            val host = url.toHttpUrlOrNull()?.host?.lowercase(Locale.US)
+                ?: return url.contains("mmcdn.com", ignoreCase = true) ||
+                    url.contains("highwebmedia.com", ignoreCase = true) ||
+                    url.contains("doppiocdn.com", ignoreCase = true) ||
+                    url.contains("doppiocdn.net", ignoreCase = true) ||
+                    url.contains("doppiocdn.live", ignoreCase = true)
+            return host == "mmcdn.com" ||
+                host.endsWith(".mmcdn.com") ||
+                host == "highwebmedia.com" ||
+                host.endsWith(".highwebmedia.com") ||
+                host == "doppiocdn.com" ||
+                host.endsWith(".doppiocdn.com") ||
+                host == "doppiocdn.net" ||
+                host.endsWith(".doppiocdn.net") ||
+                host == "doppiocdn.live" ||
+                host.endsWith(".doppiocdn.live")
+        }
+
+        /**
          * Builds clean, host-scoped HTTP headers for a media request.
-         * Strips foreign `pornhub.com` cookies when targeting `*.phncdn.com` CDN hosts and guarantees
-         * browser-matching `Referer`, `Origin`, `Accept`, and `User-Agent` headers.
+         * Strips foreign site cookies when targeting cross-domain CDN edge hosts and guarantees
+         * browser-matching `Referer`, `Origin`, `Accept`, `User-Agent`, and (for Chaturbate CDNs)
+         * matching Chromium `Sec-Ch-Ua` / `Sec-Fetch-*` CORS headers.
          */
         fun buildEffectiveHeaders(
             requestUrl: String,
@@ -385,6 +410,61 @@ class OkHttpMediaDataSource(
                 }
                 if (merged.keys.none { it.equals("Origin", ignoreCase = true) }) {
                     putCaseInsensitive("Origin", "https://www.pornhub.com")
+                }
+            } else if (isChaturbateCdnHost(requestUrl)) {
+                // Never forward chaturbate.com session cookies cross-domain to live edge CDN servers
+                val cookieKey = merged.keys.firstOrNull { it.equals("Cookie", ignoreCase = true) }
+                if (cookieKey != null) {
+                    merged.remove(cookieKey)
+                }
+                if (merged.keys.none { it.equals("Referer", ignoreCase = true) }) {
+                    putCaseInsensitive("Referer", "https://chaturbate.com/")
+                }
+                if (merged.keys.none { it.equals("Origin", ignoreCase = true) }) {
+                    putCaseInsensitive("Origin", "https://chaturbate.com")
+                }
+                if (merged.keys.none { it.equals("Accept-Language", ignoreCase = true) }) {
+                    putCaseInsensitive("Accept-Language", "en-US,en;q=0.9")
+                }
+                val effectiveUa = merged.entries
+                    .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                    ?.value
+                    ?: userAgent
+                val chromeMajor = Regex("""Chrome/(\d+)""").find(effectiveUa)?.groupValues?.getOrNull(1) ?: "128"
+                if (effectiveUa.contains("Android", ignoreCase = true)) {
+                    val brandName = if (effectiveUa.contains("; wv", ignoreCase = true)) {
+                        "Android WebView"
+                    } else {
+                        "Google Chrome"
+                    }
+                    if (merged.keys.none { it.equals("Sec-Ch-Ua", ignoreCase = true) }) {
+                        putCaseInsensitive("Sec-Ch-Ua", "\"Chromium\";v=\"$chromeMajor\", \"Not;A=Brand\";v=\"24\", \"$brandName\";v=\"$chromeMajor\"")
+                    }
+                    if (merged.keys.none { it.equals("Sec-Ch-Ua-Mobile", ignoreCase = true) }) {
+                        putCaseInsensitive("Sec-Ch-Ua-Mobile", "?1")
+                    }
+                    if (merged.keys.none { it.equals("Sec-Ch-Ua-Platform", ignoreCase = true) }) {
+                        putCaseInsensitive("Sec-Ch-Ua-Platform", "\"Android\"")
+                    }
+                } else {
+                    if (merged.keys.none { it.equals("Sec-Ch-Ua", ignoreCase = true) }) {
+                        putCaseInsensitive("Sec-Ch-Ua", "\"Chromium\";v=\"$chromeMajor\", \"Not;A=Brand\";v=\"24\", \"Google Chrome\";v=\"$chromeMajor\"")
+                    }
+                    if (merged.keys.none { it.equals("Sec-Ch-Ua-Mobile", ignoreCase = true) }) {
+                        putCaseInsensitive("Sec-Ch-Ua-Mobile", "?0")
+                    }
+                    if (merged.keys.none { it.equals("Sec-Ch-Ua-Platform", ignoreCase = true) }) {
+                        putCaseInsensitive("Sec-Ch-Ua-Platform", "\"Windows\"")
+                    }
+                }
+                if (merged.keys.none { it.equals("Sec-Fetch-Dest", ignoreCase = true) }) {
+                    putCaseInsensitive("Sec-Fetch-Dest", "empty")
+                }
+                if (merged.keys.none { it.equals("Sec-Fetch-Mode", ignoreCase = true) }) {
+                    putCaseInsensitive("Sec-Fetch-Mode", "cors")
+                }
+                if (merged.keys.none { it.equals("Sec-Fetch-Site", ignoreCase = true) }) {
+                    putCaseInsensitive("Sec-Fetch-Site", "cross-site")
                 }
             }
 

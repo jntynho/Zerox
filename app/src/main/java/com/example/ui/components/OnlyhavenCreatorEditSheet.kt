@@ -43,6 +43,8 @@ import com.example.R
 import com.example.data.util.ActorPhotoFraming
 import com.example.network.OnlyhavenCreator
 import com.example.ui.theme.GoonyScrims
+import com.example.ui.components.glass.LocalLiquidGlassHeaderCircles
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.icons.AppIconRole
@@ -169,12 +171,18 @@ fun EditOnlyhavenCreatorSheet(
                         }
 
                         if (creator.avatarUrl.isNotBlank()) {
+                            val useGlass = LocalLiquidGlassHeaderCircles.current
                             Surface(
                                 onClick = { step = CreatorEditSheetStep.ADJUST_PHOTO },
                                 shape = CircleShape,
-                                color = colors.buttonContainer,
+                                color = if (useGlass) Color.Transparent else colors.buttonContainer,
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
+                                    .liquidGlassButtonSurface(
+                                        isDark = !colors.isLight,
+                                        fallbackColor = colors.buttonContainer,
+                                        shape = CircleShape
+                                    )
                                     .testTag("edit_creator_adjust_photo_button")
                             ) {
                                 Row(
@@ -322,13 +330,19 @@ fun EditOnlyhavenCreatorSheet(
                         )
                     }
 
+                    val useGlassCancel = LocalLiquidGlassHeaderCircles.current
                     Surface(
                         onClick = animatedDismiss,
                         shape = CircleShape,
-                        color = colors.buttonContainer,
+                        color = if (useGlassCancel) Color.Transparent else colors.buttonContainer,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
+                            .liquidGlassButtonSurface(
+                                isDark = !colors.isLight,
+                                fallbackColor = colors.buttonContainer,
+                                shape = CircleShape
+                            )
                             .testTag("edit_creator_cancel_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -484,8 +498,11 @@ fun CreatorPhotoAdjustContent(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .size(36.dp)
-                        .clip(CircleShape)
-                        .background(colors.buttonContainer)
+                        .liquidGlassButtonSurface(
+                            isDark = !colors.isLight,
+                            fallbackColor = colors.buttonContainer,
+                            shape = CircleShape
+                        )
                         .clickable(role = Role.Button, onClick = onBack)
                         .testTag("creator_adjust_photo_back_button")
                 ) {
@@ -503,9 +520,11 @@ fun CreatorPhotoAdjustContent(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .size(36.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isModified) accent.copy(alpha = 0.14f) else colors.buttonContainer
+                        .liquidGlassButtonSurface(
+                            isDark = !colors.isLight,
+                            fallbackColor = if (isModified) accent.copy(alpha = 0.14f) else colors.buttonContainer,
+                            shape = CircleShape,
+                            enabled = !isModified
                         )
                         .clickable(
                             role = Role.Button,

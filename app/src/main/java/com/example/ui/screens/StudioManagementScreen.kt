@@ -60,6 +60,7 @@ import com.example.ui.components.isAppLightTheme
 import com.example.ui.components.rememberResolvedStudioCircleBackground
 import com.example.ui.components.rememberSceneCoverRevealState
 import com.example.ui.components.rememberSettingsColors
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.appInnerSurfaceBackground
 import com.example.ui.theme.LocalBetaTestPrivacy
@@ -460,8 +461,11 @@ internal fun StudiosSortBottomSheet(
                 Box(
                     modifier = Modifier
                         .height(36.dp)
-                        .clip(CircleShape)
-                        .background(settingsColors.buttonContainer)
+                        .liquidGlassButtonSurface(
+                            isDark = !settingsColors.isLight,
+                            fallbackColor = settingsColors.buttonContainer,
+                            shape = CircleShape
+                        )
                         .clickable {
                             viewModel.setStudioManagementSort(ManagementSortOption.NAME_AZ)
                             viewModel.setStudioManagementManualOnly(false)

@@ -121,6 +121,7 @@ import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.rememberTopEdgeBlurHazeState
 import com.example.ui.components.topEdgeBlurSource
 import com.example.ui.components.rememberSharedShimmerPhaseProvider
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.appScaffoldContainerColor
 import com.example.ui.theme.appScreenBackground
@@ -1445,8 +1446,12 @@ private fun EKentaiFilterBottomSheet(
                         Box(
                             modifier = Modifier
                                 .height(36.dp)
-                                .clip(CircleShape)
-                                .background(bg)
+                                .liquidGlassButtonSurface(
+                                    isDark = !settingsColors.isLight,
+                                    fallbackColor = bg,
+                                    shape = CircleShape,
+                                    enabled = !selected
+                                )
                                 .padding(horizontal = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -1481,8 +1486,12 @@ private fun EKentaiFilterBottomSheet(
                         Box(
                             modifier = Modifier
                                 .height(36.dp)
-                                .clip(CircleShape)
-                                .background(if (selected) accent else settingsColors.buttonContainer)
+                                .liquidGlassButtonSurface(
+                                    isDark = !settingsColors.isLight,
+                                    fallbackColor = if (selected) accent else settingsColors.buttonContainer,
+                                    shape = CircleShape,
+                                    enabled = !selected
+                                )
                                 .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center
                         ) {

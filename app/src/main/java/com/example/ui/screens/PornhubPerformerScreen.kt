@@ -37,6 +37,7 @@ import com.example.ui.components.SettingsDivider
 import com.example.ui.components.SettingsModalBottomSheet
 import com.example.ui.components.ShimmerBrush
 import com.example.ui.components.rememberSettingsColors
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.appScaffoldContainerColor
 import com.example.ui.theme.appScreenBackground
@@ -719,8 +720,11 @@ private fun PornhubPerformerSortSheet(
                 Box(
                     modifier = Modifier
                         .height(36.dp)
-                        .clip(CircleShape)
-                        .background(settingsColors.buttonContainer)
+                        .liquidGlassButtonSurface(
+                            isDark = !settingsColors.isLight,
+                            fallbackColor = settingsColors.buttonContainer,
+                            shape = CircleShape
+                        )
                         .clickable {
                             onReset()
                             onDismiss()

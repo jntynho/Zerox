@@ -128,6 +128,8 @@ import com.example.ui.components.SettingsTokens
 import com.example.ui.components.SmoothFluidSlider
 import com.example.ui.components.AppSwitch
 import com.example.ui.components.rememberSettingsColors
+import com.example.ui.components.glass.LocalLiquidGlassHeaderCircles
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.appInnerSurfaceBackground
 import com.example.ui.theme.LocalBetaTestPrivacy
@@ -258,7 +260,7 @@ fun CataloguesManagementSection(
                 ManageableCatalogItem(
                     id = com.example.ui.util.ProviderCatalogueGrouping.GROUP_CATALOG_ID_PORNHUB,
                     title = "Pornhub",
-                    subtitle = "PornHub  |  Grouped",
+                    subtitle = "Pornhub  |  Grouped",
                     badge = "Group",
                     defaultName = "Pornhub",
                     isDeletable = false
@@ -270,8 +272,8 @@ fun CataloguesManagementSection(
                     ManageableCatalogItem(
                         id = phCat.id,
                         title = "${phCat.modelName} • Latest",
-                        subtitle = "PornHub  |  ${phCat.badgeType.ifBlank { "Pornstar" }}",
-                        badge = "PornHub",
+                        subtitle = "Pornhub  |  ${phCat.badgeType.ifBlank { "Pornstar" }}",
+                        badge = "Pornhub",
                         defaultName = phCat.modelName
                     )
                 )
@@ -284,7 +286,7 @@ fun CataloguesManagementSection(
                 ManageableCatalogItem(
                     id = com.example.ui.util.ProviderCatalogueGrouping.GROUP_CATALOG_ID_XHAMSTER,
                     title = "XHamster",
-                    subtitle = "xHamster  |  Grouped",
+                    subtitle = "XHamster  |  Grouped",
                     badge = "Group",
                     defaultName = "XHamster",
                     isDeletable = false
@@ -296,8 +298,8 @@ fun CataloguesManagementSection(
                     ManageableCatalogItem(
                         id = xhCat.id,
                         title = "${xhCat.modelName} • Latest",
-                        subtitle = "xHamster  |  ${xhCat.badgeType.ifBlank { "Pornstar" }}",
-                        badge = "xHamster",
+                        subtitle = "XHamster  |  ${xhCat.badgeType.ifBlank { "Pornstar" }}",
+                        badge = "XHamster",
                         defaultName = xhCat.modelName
                     )
                 )
@@ -523,8 +525,25 @@ fun CataloguesManagementSection(
     fun commitNewOrder() {
         val newOrder = catalogList.map { it.id }
         pendingCommittedOrder = newOrder
+        val deletedLower = deletedCatalogIds.mapTo(HashSet(deletedCatalogIds.size)) {
+            it.trim().lowercase(java.util.Locale.US)
+        }
         viewModel.updateSettings { current ->
-            if (newOrder == current.catalogOrder) current else current.copy(catalogOrder = newOrder)
+            val visibleLower = newOrder.mapTo(HashSet(newOrder.size)) {
+                it.trim().lowercase(java.util.Locale.US)
+            }
+            val preservedHidden = current.catalogOrder.filter { existingId ->
+                val key = existingId.trim().lowercase(java.util.Locale.US)
+                if (key.isEmpty() || key in visibleLower || key in deletedLower) return@filter false
+                val isHiddenGroupId = com.example.ui.util.ProviderCatalogueGrouping.isGroupCatalogId(existingId)
+                val isHiddenPhMember = current.groupPornhubCatalogs &&
+                    com.example.ui.util.ProviderCatalogType.PORNHUB.matchesCatalogId(existingId)
+                val isHiddenXhMember = current.groupXhamsterCatalogs &&
+                    com.example.ui.util.ProviderCatalogType.XHAMSTER.matchesCatalogId(existingId)
+                isHiddenGroupId || isHiddenPhMember || isHiddenXhMember
+            }
+            val mergedOrder = if (preservedHidden.isEmpty()) newOrder else newOrder + preservedHidden
+            if (mergedOrder == current.catalogOrder) current else current.copy(catalogOrder = mergedOrder)
         }
     }
 
@@ -1194,22 +1213,59 @@ fun CataloguesManagementSection(
 
             if (mode == CataloguesManagementMode.ORDER_ONLY || mode == CataloguesManagementMode.ALL) {
                 fun setProviderGrouping(provider: com.example.ui.util.ProviderCatalogType, enabled: Boolean) {
+                    val deletedLower = deletedCatalogIds.mapTo(HashSet(deletedCatalogIds.size)) {
+                        it.trim().lowercase(java.util.Locale.US)
+                    }
+                    val providerMemberIds = when (provider) {
+                        com.example.ui.util.ProviderCatalogType.PORNHUB -> customPornhubCatalogues
+                            .filter { it.id.trim().lowercase(java.util.Locale.US) !in deletedLower }
+                            .map { it.id }
+                        com.example.ui.util.ProviderCatalogType.XHAMSTER -> customXhamsterCatalogues
+                            .filter { it.id.trim().lowercase(java.util.Locale.US) !in deletedLower }
+                            .map { it.id }
+                    }
                     viewModel.updateSettings { current ->
                         val nextOrder = current.catalogOrder.toMutableList()
-                        if (enabled && nextOrder.isNotEmpty() && !nextOrder.contains(provider.groupCatalogId)) {
-                            val firstMemberIdx = nextOrder.indexOfFirst { provider.matchesCatalogId(it) }
-                            if (firstMemberIdx >= 0) {
-                                nextOrder.add(firstMemberIdx, provider.groupCatalogId)
+                        val nextDisabled = if (enabled) {
+                            current.disabledCatalogIds.filterNot {
+                                it.trim().equals(provider.groupCatalogId, ignoreCase = true)
+                            }
+                        } else {
+                            current.disabledCatalogIds
+                        }
+                        if (enabled) {
+                            val hasGroup = nextOrder.any {
+                                it.trim().equals(provider.groupCatalogId, ignoreCase = true)
+                            }
+                            if (nextOrder.isNotEmpty() && !hasGroup) {
+                                val firstMemberIdx = nextOrder.indexOfFirst { provider.matchesCatalogId(it) }
+                                if (firstMemberIdx >= 0) {
+                                    nextOrder.add(firstMemberIdx, provider.groupCatalogId)
+                                } else {
+                                    nextOrder.add(provider.groupCatalogId)
+                                }
+                            }
+                        } else if (nextOrder.isNotEmpty() && providerMemberIds.isNotEmpty()) {
+                            val hasAnyMember = nextOrder.any { provider.matchesCatalogId(it) }
+                            if (!hasAnyMember) {
+                                val groupIdx = nextOrder.indexOfFirst {
+                                    it.trim().equals(provider.groupCatalogId, ignoreCase = true)
+                                }
+                                if (groupIdx >= 0) {
+                                    nextOrder.addAll(groupIdx + 1, providerMemberIds)
+                                }
                             }
                         }
                         when (provider) {
                             com.example.ui.util.ProviderCatalogType.PORNHUB -> current.copy(
                                 groupPornhubCatalogs = enabled,
-                                catalogOrder = nextOrder
+                                catalogOrder = nextOrder,
+                                disabledCatalogIds = nextDisabled
                             )
                             com.example.ui.util.ProviderCatalogType.XHAMSTER -> current.copy(
                                 groupXhamsterCatalogs = enabled,
-                                catalogOrder = nextOrder
+                                catalogOrder = nextOrder,
+                                disabledCatalogIds = nextDisabled
                             )
                         }
                     }
@@ -2882,8 +2938,11 @@ fun SceneCardStudioActionsBottomSheet(
                                         modifier = Modifier
                                             .size(SettingsTokens.TopBarButtonSize)
                                             .minimumInteractiveComponentSize()
-                                            .clip(CircleShape)
-                                            .background(sheetColors.buttonContainer)
+                                            .liquidGlassButtonSurface(
+                                                isDark = !sheetColors.isLight,
+                                                fallbackColor = sheetColors.buttonContainer,
+                                                shape = CircleShape
+                                            )
                                             .clickable { currentStep = SceneCardActionsStep.MENU }
                                             .testTag("scene_actions_performer_picker_back_button"),
                                         contentAlignment = Alignment.Center
@@ -3008,8 +3067,11 @@ fun SceneCardStudioActionsBottomSheet(
                                     Box(
                                         modifier = Modifier
                                             .size(SettingsTokens.TopBarButtonSize)
-                                            .clip(CircleShape)
-                                            .background(sheetColors.buttonContainer)
+                                            .liquidGlassButtonSurface(
+                                                isDark = !sheetColors.isLight,
+                                                fallbackColor = sheetColors.buttonContainer,
+                                                shape = CircleShape
+                                            )
                                             .clickable { currentStep = SceneCardActionsStep.MENU }
                                             .testTag("scene_actions_block_back_button"),
                                         contentAlignment = Alignment.Center
@@ -3067,17 +3129,23 @@ fun SceneCardStudioActionsBottomSheet(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                val useGlassCancel = LocalLiquidGlassHeaderCircles.current
                                 Button(
                                     onClick = { currentStep = SceneCardActionsStep.MENU },
                                     shape = CircleShape,
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = sheetColors.buttonContainer,
+                                        containerColor = if (useGlassCancel) Color.Transparent else sheetColors.buttonContainer,
                                         contentColor = sheetColors.textPrimary
                                     ),
-                                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                                    elevation = if (useGlassCancel) null else ButtonDefaults.buttonElevation(0.dp, 0.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .defaultMinSize(minHeight = 48.dp)
+                                        .liquidGlassButtonSurface(
+                                            isDark = !sheetColors.isLight,
+                                            fallbackColor = sheetColors.buttonContainer,
+                                            shape = CircleShape
+                                        )
                                         .testTag("scene_actions_cancel_block_button")
                                 ) {
                                     Text(

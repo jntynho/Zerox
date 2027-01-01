@@ -42,6 +42,7 @@ import coil.request.SuccessResult
 import com.example.R
 import com.example.data.local.entity.ActorEntity
 import com.example.network.StashDbApiService
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.LocalVaultPalette
@@ -561,8 +562,11 @@ fun ActorDetailsDialog(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
                                             .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(settingsColors.buttonContainer)
+                                            .liquidGlassButtonSurface(
+                                                isDark = !settingsColors.isLight,
+                                                fallbackColor = settingsColors.buttonContainer,
+                                                shape = CircleShape
+                                            )
                                     ) {
                                         Icon(
                                             imageVector = appIcon(AppIconRole.BACK),
@@ -660,8 +664,11 @@ fun ActorDetailsDialog(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(settingsColors.buttonContainer)
+                                        .liquidGlassButtonSurface(
+                                            isDark = !settingsColors.isLight,
+                                            fallbackColor = settingsColors.buttonContainer,
+                                            shape = CircleShape
+                                        )
                                 ) {
                                     Icon(
                                         imageVector = appIcon(AppIconRole.BACK),
@@ -698,9 +705,11 @@ fun ActorDetailsDialog(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isModified) accent.copy(alpha = 0.14f) else settingsColors.buttonContainer
+                                        .liquidGlassButtonSurface(
+                                            isDark = !settingsColors.isLight,
+                                            fallbackColor = if (isModified) accent.copy(alpha = 0.14f) else settingsColors.buttonContainer,
+                                            shape = CircleShape,
+                                            enabled = !isModified
                                         )
                                 ) {
                                     Icon(

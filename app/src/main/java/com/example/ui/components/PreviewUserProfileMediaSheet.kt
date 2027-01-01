@@ -62,6 +62,7 @@ import com.example.R
 import com.example.data.util.ActorPhotoFraming
 import com.example.network.SupabaseSyncService
 import com.example.ui.MainViewModel
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
@@ -247,8 +248,11 @@ fun UserProfileMediaAdjustSheet(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .size(36.dp)
-                                .clip(CircleShape)
-                                .background(colors.buttonContainer)
+                                .liquidGlassButtonSurface(
+                                    isDark = !colors.isLight,
+                                    fallbackColor = colors.buttonContainer,
+                                    shape = CircleShape
+                                )
                                 .clickable(role = Role.Button, onClick = animatedDismiss)
                                 .testTag("user_banner_adjust_back_button")
                         ) {
@@ -266,9 +270,11 @@ fun UserProfileMediaAdjustSheet(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .size(36.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isModified) accent.copy(alpha = 0.14f) else colors.buttonContainer
+                                .liquidGlassButtonSurface(
+                                    isDark = !colors.isLight,
+                                    fallbackColor = if (isModified) accent.copy(alpha = 0.14f) else colors.buttonContainer,
+                                    shape = CircleShape,
+                                    enabled = !isModified
                                 )
                                 .clickable(
                                     role = Role.Button,

@@ -60,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -1471,8 +1472,12 @@ private fun SheetCircleIconButton(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(SettingsTokens.TopBarButtonSize)
-            .clip(CircleShape)
-            .background(colors.buttonContainer)
+            .liquidGlassButtonSurface(
+                isDark = !colors.isLight,
+                fallbackColor = colors.buttonContainer,
+                shape = CircleShape,
+                enabled = enabled
+            )
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
     ) {
         Icon(

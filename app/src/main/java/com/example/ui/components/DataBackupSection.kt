@@ -49,6 +49,8 @@ import com.example.R
 import com.example.data.util.VaultSnapshotReason
 import com.example.network.SupabaseSyncService
 import com.example.ui.SupabaseSyncUiState
+import com.example.ui.components.glass.LocalLiquidGlassHeaderCircles
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
 import com.example.util.CloudBackupCodec
@@ -521,15 +523,22 @@ fun DataBackupSection(
                     )
                 }
 
+                val useGlassRestore = LocalLiquidGlassHeaderCircles.current
                 Button(
                     onClick = onResolveConflictRestore,
+                    elevation = if (useGlassRestore) null else ButtonDefaults.buttonElevation(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
+                        .liquidGlassButtonSurface(
+                            isDark = !colors.isLight,
+                            fallbackColor = colors.buttonContainer,
+                            shape = CircleShape
+                        )
                         .testTag("supabase_conflict_restore_button"),
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.buttonContainer,
+                        containerColor = if (useGlassRestore) Color.Transparent else colors.buttonContainer,
                         contentColor = colors.textPrimary
                     )
                 ) {

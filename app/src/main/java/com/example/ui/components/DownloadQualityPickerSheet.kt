@@ -64,6 +64,8 @@ import com.example.downloads.DownloadStorage
 import com.example.network.HosterSourceInspector
 import com.example.network.SupportedLinkClipMatcher
 import com.example.ui.MainViewModel
+import com.example.ui.components.glass.LocalLiquidGlassHeaderCircles
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
@@ -446,6 +448,7 @@ fun DownloadQualityPickerContent(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         if (errorState != null) {
+                                            val useGlassRetry = LocalLiquidGlassHeaderCircles.current
                                             Button(
                                                 onClick = {
                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -453,13 +456,18 @@ fun DownloadQualityPickerContent(
                                                 },
                                                 shape = CircleShape,
                                                 colors = ButtonDefaults.buttonColors(
-                                                    containerColor = settingsColors.buttonContainer,
+                                                    containerColor = if (useGlassRetry) Color.Transparent else settingsColors.buttonContainer,
                                                     contentColor = settingsColors.textPrimary
                                                 ),
                                                 elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .height(50.dp)
+                                                    .liquidGlassButtonSurface(
+                                                        isDark = !settingsColors.isLight,
+                                                        fallbackColor = settingsColors.buttonContainer,
+                                                        shape = CircleShape
+                                                    )
                                                     .testTag("download_quality_retry_button")
                                             ) {
                                                 Text(
@@ -854,17 +862,23 @@ fun StreamLinksSheetContent(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val useGlassCancel = LocalLiquidGlassHeaderCircles.current
             Button(
                 onClick = onCancel,
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = settingsColors.buttonContainer,
+                    containerColor = if (useGlassCancel) Color.Transparent else settingsColors.buttonContainer,
                     contentColor = settingsColors.textPrimary
                 ),
                 elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
+                    .liquidGlassButtonSurface(
+                        isDark = !settingsColors.isLight,
+                        fallbackColor = settingsColors.buttonContainer,
+                        shape = CircleShape
+                    )
                     .testTag("scene_details_stream_sheet_cancel")
             ) {
                 Text("Cancel", fontWeight = FontWeight.SemiBold)

@@ -16,13 +16,13 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -72,6 +72,7 @@ import com.example.ui.components.SettingsBottomSheetActionRow
 import com.example.ui.components.SettingsBottomSheetHeader
 import com.example.ui.components.SettingsCircleIconButton
 import com.example.ui.components.SettingsColors
+import com.example.ui.components.SettingsConfirmBottomSheet
 import com.example.ui.components.SettingsDivider
 import com.example.ui.components.SettingsExpandableVisibility
 import com.example.ui.components.SettingsModalBottomSheet
@@ -81,14 +82,13 @@ import com.example.ui.components.glass.LocalLiquidGlassCardEdgeIntensity
 import com.example.ui.components.glass.liquidGlassRimBorder
 import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.rememberSharedShimmerPhaseProvider
+import com.example.ui.theme.LocalFloridColors
 import com.example.ui.theme.appHeaderBackground
 import com.example.ui.theme.appInnerSurfaceBackground
 import com.example.ui.theme.appScaffoldContainerColor
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
 import java.util.Locale
-
-private val FollowingOnlineGreen = Color(0xFF34C759)
 
 /**
  * Dedicated Following screen for Chaturbate Women creators.
@@ -125,10 +125,12 @@ fun ChaturbateFollowingScreen(
 
     val followedMap by ChaturbateFollowStore.followed.collectAsState()
     var liveStatusMap by remember { mutableStateOf<Map<String, ChaturbateRoom>>(emptyMap()) }
+    var failedStatusCount by remember { mutableIntStateOf(0) }
     var isChecking by remember { mutableStateOf(false) }
     var hasCompletedFirstCheck by remember { mutableStateOf(false) }
     var refreshNonce by remember { mutableIntStateOf(0) }
     var editingCreator by remember { mutableStateOf<ChaturbateFollowedCreator?>(null) }
+    var pendingUnfollow by remember { mutableStateOf<ChaturbateFollowedCreator?>(null) }
     val listState = rememberLazyListState()
 
     val shimmerPhaseProvider = rememberSharedShimmerPhaseProvider(active = isChecking)
@@ -136,13 +138,23 @@ fun ChaturbateFollowingScreen(
     LaunchedEffect(followedMap.keys.toList().sorted(), refreshNonce) {
         if (followedMap.isEmpty()) {
             liveStatusMap = emptyMap()
+            failedStatusCount = 0
             hasCompletedFirstCheck = true
             return@LaunchedEffect
         }
         isChecking = true
-        liveStatusMap = ChaturbateClient.fetchLiveStatusForUsernames(
+        val statusResult = ChaturbateClient.fetchLiveStatus(
             followedMap.values.map { it.username }
         )
+        // Preserve last known live status for creators whose check failed due to transient network issues
+        val merged = LinkedHashMap(statusResult.liveRooms)
+        for (failedKey in statusResult.failedUsernames) {
+            liveStatusMap[failedKey]?.let { previousLive ->
+                merged[failedKey] = previousLive
+            }
+        }
+        liveStatusMap = merged
+        failedStatusCount = statusResult.failedUsernames.size
         isChecking = false
         hasCompletedFirstCheck = true
     }
@@ -163,14 +175,17 @@ fun ChaturbateFollowingScreen(
     }
 
     BackHandler {
-        if (editingCreator != null) {
-            editingCreator = null
-        } else {
-            onBack()
+        when {
+            pendingUnfollow != null -> pendingUnfollow = null
+            editingCreator != null -> editingCreator = null
+            else -> onBack()
         }
     }
 
+    val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = appScaffoldContainerColor(settingsColors.background),
         topBar = {
             Row(
@@ -190,7 +205,7 @@ fun ChaturbateFollowingScreen(
                 ) {
                     SettingsCircleIconButton(
                         icon = appIcon(AppIconRole.BACK),
-                        contentDescription = stringResource(R.string.kanime_ep_back),
+                        contentDescription = stringResource(R.string.chaturbate_back_cd),
                         onClick = onBack,
                         colors = settingsColors,
                         modifier = Modifier.testTag("chaturbate_following_back")
@@ -221,8 +236,7 @@ fun ChaturbateFollowingScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .appInnerSurfaceBackground(settingsColors.background)
-                .padding(padding)
-                .windowInsetsPadding(WindowInsets.navigationBars),
+                .padding(padding),
             contentAlignment = Alignment.TopCenter
         ) {
             if (followedMap.isEmpty()) {
@@ -245,7 +259,7 @@ fun ChaturbateFollowingScreen(
                         start = SettingsTokens.PageGutter,
                         end = SettingsTokens.PageGutter,
                         top = 10.dp,
-                        bottom = 32.dp
+                        bottom = navBarBottomPadding + 24.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
@@ -277,6 +291,16 @@ fun ChaturbateFollowingScreen(
                             }
                         }
                     } else {
+                        if (failedStatusCount > 0) {
+                            item(key = "following_partial_error") {
+                                ChaturbateInlineErrorBanner(
+                                    message = stringResource(R.string.chaturbate_following_partial_error, failedStatusCount),
+                                    actionLabel = stringResource(R.string.chaturbate_retry_label),
+                                    onAction = { refreshNonce++ },
+                                    colors = settingsColors
+                                )
+                            }
+                        }
                         if (liveCreators.isNotEmpty()) {
                             item(key = "live_header") {
                                 Text(
@@ -303,9 +327,7 @@ fun ChaturbateFollowingScreen(
                                             colors = settingsColors,
                                             onClick = { onOpenRoom(targetRoom) },
                                             onEdit = { editingCreator = creator },
-                                            onUnfollow = {
-                                                ChaturbateFollowStore.toggleFollow(context, creator.toRoom())
-                                            }
+                                            onUnfollow = { pendingUnfollow = creator }
                                         )
                                         if (idx < liveCreators.lastIndex) {
                                             SettingsDivider(colors = settingsColors)
@@ -337,9 +359,7 @@ fun ChaturbateFollowingScreen(
                                             colors = settingsColors,
                                             onClick = { onOpenRoom(creator.toRoom()) },
                                             onEdit = { editingCreator = creator },
-                                            onUnfollow = {
-                                                ChaturbateFollowStore.toggleFollow(context, creator.toRoom())
-                                            }
+                                            onUnfollow = { pendingUnfollow = creator }
                                         )
                                         if (idx < offlineCreators.lastIndex) {
                                             SettingsDivider(colors = settingsColors)
@@ -359,6 +379,7 @@ fun ChaturbateFollowingScreen(
         EditFollowedCreatorSheet(
             creator = target,
             colors = settingsColors,
+            isAlreadyFollowed = true,
             onDismiss = { editingCreator = null },
             onSave = { newName, newProfileUrl ->
                 ChaturbateFollowStore.updateProfile(
@@ -369,6 +390,28 @@ fun ChaturbateFollowingScreen(
                 )
                 editingCreator = null
             }
+        )
+    }
+
+    val unfollowTarget = pendingUnfollow
+    if (unfollowTarget != null) {
+        val displayName = unfollowTarget.displayName.ifBlank { unfollowTarget.username }
+        SettingsConfirmBottomSheet(
+            title = stringResource(R.string.chaturbate_unfollow_confirm_title),
+            message = stringResource(R.string.chaturbate_unfollow_confirm_message, displayName),
+            confirmLabel = stringResource(R.string.chaturbate_unfollow_confirm_action),
+            cancelLabel = stringResource(R.string.chaturbate_cancel_label),
+            isDanger = true,
+            dismissOnConfirm = true,
+            iconRole = AppIconRole.DELETE,
+            cancelTestTag = "chaturbate_unfollow_cancel",
+            confirmTestTag = "chaturbate_unfollow_confirm",
+            colors = settingsColors,
+            onConfirm = {
+                ChaturbateFollowStore.unfollow(context, unfollowTarget.username)
+                pendingUnfollow = null
+            },
+            onDismissRequest = { pendingUnfollow = null }
         )
     }
 }
@@ -386,6 +429,7 @@ private fun FollowedCreatorRow(
     onEdit: () -> Unit,
     onUnfollow: () -> Unit
 ) {
+    val onlineGreen = LocalFloridColors.current.success.base
     val interactionSource = remember { MutableInteractionSource() }
     val (shimmerBase, shimmerHighlight) = rememberHomeShimmerColors()
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -461,7 +505,7 @@ private fun FollowedCreatorRow(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(FollowingOnlineGreen)
+                                .background(onlineGreen)
                         )
                     }
                     val meta = if (isOnline) {
@@ -527,7 +571,10 @@ private fun FollowedCreatorRow(
         ) {
             Icon(
                 imageVector = appIcon(AppIconRole.DELETE),
-                contentDescription = "Unfollow ${creator.displayName}",
+                contentDescription = stringResource(
+                    R.string.chaturbate_unfollow_cd,
+                    creator.displayName.ifBlank { creator.username }
+                ),
                 tint = colors.danger.copy(alpha = 0.85f),
                 modifier = Modifier.size(19.dp)
             )
@@ -545,7 +592,7 @@ private fun FollowedCreatorRowSkeleton(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -575,17 +622,27 @@ private fun FollowedCreatorRowSkeleton(
             )
         }
         Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(CircleShape)
-                .homeShimmerBackground(phaseProvider, staggerIndex + 2, base, highlight, isRtl)
-        )
+            modifier = Modifier.size(48.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(19.dp)
+                    .clip(CircleShape)
+                    .homeShimmerBackground(phaseProvider, staggerIndex + 2, base, highlight, isRtl)
+            )
+        }
         Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(CircleShape)
-                .homeShimmerBackground(phaseProvider, staggerIndex + 3, base, highlight, isRtl)
-        )
+            modifier = Modifier.size(48.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(19.dp)
+                    .clip(CircleShape)
+                    .homeShimmerBackground(phaseProvider, staggerIndex + 3, base, highlight, isRtl)
+            )
+        }
     }
 }
 
@@ -599,6 +656,7 @@ private fun FollowedCreatorRowSkeleton(
 internal fun EditFollowedCreatorSheet(
     creator: ChaturbateFollowedCreator,
     colors: SettingsColors,
+    isAlreadyFollowed: Boolean = true,
     onDismiss: () -> Unit,
     onSave: (displayName: String, profileUrl: String) -> Unit
 ) {
@@ -673,7 +731,7 @@ internal fun EditFollowedCreatorSheet(
                     )
                     Text(
                         text = stringResource(
-                            if (trimmedUrl.isNotEmpty()) R.string.add_actor_preview_ready
+                            if (trimmedUrl.isNotEmpty()) R.string.chaturbate_avatar_preview_ready
                             else R.string.chaturbate_avatar_preview_hint
                         ),
                         fontSize = 12.sp,
@@ -682,6 +740,16 @@ internal fun EditFollowedCreatorSheet(
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center
                     )
+                    if (!isAlreadyFollowed) {
+                        Text(
+                            text = stringResource(R.string.chaturbate_edit_profile_follow_note),
+                            fontSize = 11.5.sp,
+                            color = colors.textSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             }
 
@@ -735,9 +803,9 @@ internal fun EditFollowedCreatorSheet(
             }
 
             SettingsBottomSheetActionRow(
-                secondaryLabel = stringResource(R.string.directory_sheet_cancel),
+                secondaryLabel = stringResource(R.string.chaturbate_cancel_label),
                 onSecondaryClick = animatedDismiss,
-                primaryLabel = stringResource(R.string.directory_sheet_save),
+                primaryLabel = stringResource(R.string.chaturbate_save_label),
                 onPrimaryClick = {
                     if (!hasInvalidImageUrl) {
                         onSave(nameInput, urlInput)

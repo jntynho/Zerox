@@ -28,10 +28,11 @@ object StartupSessionCoordinator {
     private const val KEY_SNAPSHOT_SAVED = "startup_theme_snapshot_saved"
     private const val KEY_THEME_NAME = "startup_theme_name"
     private const val KEY_WINDOW_BG_ARGB = "startup_window_bg_argb"
+    private const val KEY_WINDOW_BG_THEME = "startup_window_bg_theme"
 
-    private const val COLOR_DARK: Int = 0xFF151618.toInt()
+    private const val COLOR_DARK: Int = 0xFF0F0F0F.toInt()
     private const val COLOR_AMOLED: Int = 0xFF000000.toInt()
-    private const val COLOR_LIGHT: Int = 0xFFF2F2F7.toInt()
+    private const val COLOR_LIGHT: Int = 0xFFF4F4F4.toInt()
 
     private val initialSplashCompleted = AtomicBoolean(false)
 
@@ -82,12 +83,28 @@ object StartupSessionCoordinator {
         return !isActivityRecreated && !initialSplashCompleted.get()
     }
 
-    fun saveWindowBackgroundColor(context: Context, @ColorInt backgroundColorInt: Int) {
+    fun saveWindowBackgroundColor(
+        context: Context,
+        @ColorInt backgroundColorInt: Int,
+        themeName: String? = null
+    ) {
         runCatching {
             val prefs = context.applicationContext.getSharedPreferences(PREFS_FAST, Context.MODE_PRIVATE)
-            prefs.edit()
-                .putInt(KEY_WINDOW_BG_ARGB, backgroundColorInt)
-                .apply()
+            val normalizedTheme = themeName?.trim()?.lowercase()?.ifBlank { null }
+            val currentBg = if (prefs.contains(KEY_WINDOW_BG_ARGB)) {
+                prefs.getInt(KEY_WINDOW_BG_ARGB, 0)
+            } else {
+                null
+            }
+            val currentBgTheme = prefs.getString(KEY_WINDOW_BG_THEME, null)
+            if (currentBg == backgroundColorInt && (normalizedTheme == null || currentBgTheme == normalizedTheme)) {
+                return
+            }
+            val editor = prefs.edit().putInt(KEY_WINDOW_BG_ARGB, backgroundColorInt)
+            if (normalizedTheme != null) {
+                editor.putString(KEY_WINDOW_BG_THEME, normalizedTheme)
+            }
+            editor.apply()
         }
     }
 
@@ -115,11 +132,22 @@ object StartupSessionCoordinator {
                 "light" -> COLOR_LIGHT
                 else -> COLOR_DARK
             }
+            val savedBgTheme = fastPrefs.getString(KEY_WINDOW_BG_THEME, null)
+            val themeMatchesSavedBg = savedBgTheme == null ||
+                savedBgTheme == rawName.lowercase() ||
+                savedBgTheme == effectiveName
             val hasSavedBg = fastPrefs.contains(KEY_WINDOW_BG_ARGB) &&
+                themeMatchesSavedBg &&
                 (hasFastSnapshot || !prefs.contains(KEY_THEME_NAME))
             val cachedColor = if (hasSavedBg) {
                 val saved = fastPrefs.getInt(KEY_WINDOW_BG_ARGB, fallbackColor)
-                if (effectiveName == "amoled") COLOR_AMOLED else saved
+                when {
+                    effectiveName == "amoled" -> COLOR_AMOLED
+                    // Guard against mismatched light/dark saved color during system theme flip
+                    effectiveName == "light" && android.graphics.Color.luminance(saved) < 0.45f -> fallbackColor
+                    effectiveName == "dark" && android.graphics.Color.luminance(saved) > 0.45f -> fallbackColor
+                    else -> saved
+                }
             } else {
                 fallbackColor
             }

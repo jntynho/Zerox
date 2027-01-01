@@ -5,8 +5,9 @@ import androidx.compose.ui.graphics.Color
 /**
  * Accent Theme Color Preset.
  * Defaults to crisp [MaterialYouColorPresets.DEFAULT_ID] (White `#FFFFFF`),
- * followed by popular classic and modern accent colours plus `system_dynamic`
- * for Android 12+ Material You dynamic colour.
+ * followed by a curated set of 9 maximally distinct spectrum accent colours
+ * spaced cleanly across the full 360° colour wheel (zero near-duplicate shades),
+ * plus `system_dynamic` for Android 12+ Material You dynamic colour.
  *
  * Full light/dark colour roles (`primary`, `secondary`, `tertiary`, `soft`, `onSoft`,
  * `shades`, neutral surfaces) are derived dynamically via [FloridColorEngine].
@@ -50,8 +51,9 @@ object MaterialYouColorPresets {
     const val DEFAULT_SEED_HEX = "#FFFFFF"
 
     /**
-     * Curated accent colour presets starting with White (default), preserving all
-     * original Florid IDs for backward compatibility, plus popular modern accents.
+     * Brand-new curated accent colour presets starting with White (default),
+     * followed by 9 distinct hues evenly distributed across the colour wheel
+     * so every swatch is unmistakably different (no shade clusters or duplicates).
      */
     val FloridColorsList: List<MaterialThemePalette> = listOf(
         MaterialThemePalette(
@@ -61,112 +63,58 @@ object MaterialYouColorPresets {
             seedColor = Color(0xFFFFFFFF)
         ),
         MaterialThemePalette(
-            id = "florid_red",
-            name = "Florid Red",
-            seedHex = "#F33333",
-            seedColor = Color(0xFFF33333)
+            id = "scarlet",
+            name = "Scarlet",
+            seedHex = "#E53935",
+            seedColor = Color(0xFFE53935)
         ),
         MaterialThemePalette(
-            id = "crimson",
-            name = "Crimson",
-            seedHex = "#DC143C",
-            seedColor = Color(0xFFDC143C)
+            id = "tangerine",
+            name = "Tangerine",
+            seedHex = "#F57C00",
+            seedColor = Color(0xFFF57C00)
         ),
         MaterialThemePalette(
-            id = "rose",
-            name = "Rose",
-            seedHex = "#F43F5E",
-            seedColor = Color(0xFFF43F5E)
+            id = "sunflower",
+            name = "Sunflower",
+            seedHex = "#F2C200",
+            seedColor = Color(0xFFF2C200)
         ),
         MaterialThemePalette(
-            id = "florid_pink",
-            name = "Pink",
-            seedHex = "#E43676",
-            seedColor = Color(0xFFE43676)
-        ),
-        MaterialThemePalette(
-            id = "coral",
-            name = "Coral",
-            seedHex = "#FF6B4A",
-            seedColor = Color(0xFFFF6B4A)
-        ),
-        MaterialThemePalette(
-            id = "florid_orange",
-            name = "Orange",
-            seedHex = "#FB8C00",
-            seedColor = Color(0xFFFB8C00)
-        ),
-        MaterialThemePalette(
-            id = "amber",
-            name = "Amber",
-            seedHex = "#F59E0B",
-            seedColor = Color(0xFFF59E0B)
-        ),
-        MaterialThemePalette(
-            id = "gold",
-            name = "Gold",
-            seedHex = "#EAB308",
-            seedColor = Color(0xFFEAB308)
-        ),
-        MaterialThemePalette(
-            id = "lime",
+            id = "chartreuse",
             name = "Lime",
-            seedHex = "#84CC16",
-            seedColor = Color(0xFF84CC16)
+            seedHex = "#65C41C",
+            seedColor = Color(0xFF65C41C)
         ),
         MaterialThemePalette(
-            id = "florid_green",
-            name = "Green",
-            seedHex = "#0F9D58",
-            seedColor = Color(0xFF0F9D58)
-        ),
-        MaterialThemePalette(
-            id = "emerald",
+            id = "emerald_leaf",
             name = "Emerald",
-            seedHex = "#10B981",
-            seedColor = Color(0xFF10B981)
+            seedHex = "#0FA968",
+            seedColor = Color(0xFF0FA968)
         ),
         MaterialThemePalette(
-            id = "florid_teal",
-            name = "Teal",
-            seedHex = "#00BFA5",
-            seedColor = Color(0xFF00BFA5)
+            id = "aqua",
+            name = "Aqua",
+            seedHex = "#00ACC1",
+            seedColor = Color(0xFF00ACC1)
         ),
         MaterialThemePalette(
-            id = "cyan",
-            name = "Cyan",
-            seedHex = "#06B6D4",
-            seedColor = Color(0xFF06B6D4)
+            id = "azure",
+            name = "Azure",
+            seedHex = "#1E78FF",
+            seedColor = Color(0xFF1E78FF)
         ),
         MaterialThemePalette(
-            id = "sky",
-            name = "Sky Blue",
-            seedHex = "#0EA5E9",
-            seedColor = Color(0xFF0EA5E9)
-        ),
-        MaterialThemePalette(
-            id = "florid_blue",
-            name = "Blue",
-            seedHex = "#0063F7",
-            seedColor = Color(0xFF0063F7)
-        ),
-        MaterialThemePalette(
-            id = "florid_indigo",
-            name = "Indigo",
-            seedHex = "#4D45EE",
-            seedColor = Color(0xFF4D45EE)
-        ),
-        MaterialThemePalette(
-            id = "violet",
+            id = "amethyst",
             name = "Violet",
             seedHex = "#7C3AED",
             seedColor = Color(0xFF7C3AED)
         ),
         MaterialThemePalette(
-            id = "florid_purple",
-            name = "Purple",
-            seedHex = "#8E24AA",
-            seedColor = Color(0xFF8E24AA)
+            id = "magenta",
+            name = "Magenta",
+            seedHex = "#EC2F89",
+            seedColor = Color(0xFFEC2F89)
         )
     )
 
@@ -181,12 +129,15 @@ object MaterialYouColorPresets {
 
     /**
      * Resolves a preset by ID or hex code.
-     * Any legacy saved ID (e.g. `solarized_dark`, `tokyo_night`, etc.) safely falls back
-     * to [DEFAULT_ID] (White `#FFFFFF`).
+     * Any removed legacy ID (e.g. `florid_red`, `solarized_dark`, `tokyo_night`, etc.)
+     * safely falls back to [DEFAULT_ID] (White `#FFFFFF`).
      */
     fun getPreset(idOrHex: String): MaterialThemePalette {
         val normalized = idOrHex.trim()
-        return Presets.find {
+        if (normalized.equals(SYSTEM_DYNAMIC_ID, ignoreCase = true)) {
+            return DynamicPreset
+        }
+        return FloridColorsList.find {
             it.id.equals(normalized, ignoreCase = true) ||
                 it.seedHex.equals(normalized, ignoreCase = true)
         } ?: FloridColorsList.first()

@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
@@ -61,6 +63,7 @@ import com.example.ui.theme.appScreenBackground
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
 import com.example.ui.util.ProviderCatalogType
+import com.example.ui.util.ProviderCatalogueGrouping
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -69,7 +72,8 @@ private val KEY_SANITIZE_REGEX = Regex("[^a-z0-9._-]+")
 
 private fun sanitizeProviderKey(raw: String): String {
     val cleaned = raw.trim().lowercase().replace(KEY_SANITIZE_REGEX, "_").trim('_')
-    return cleaned.ifEmpty { raw.hashCode().toString() }
+    val hashSuffix = raw.hashCode().toUInt().toString(16)
+    return if (cleaned.isEmpty()) hashSuffix else "${cleaned}_$hashSuffix"
 }
 
 /**
@@ -118,28 +122,16 @@ fun ProviderCatalogsScreen(
         customPornhubCatalogues,
         customXhamsterCatalogues
     ) {
-        val disabledSet = currentSettings.disabledCatalogIds.toSet()
         val rawIds = when (provider) {
-            ProviderCatalogType.PORNHUB -> customPornhubCatalogues
-                .filter { it.id !in deletedCatalogIds && !disabledSet.contains(it.id) }
-                .map { it.id }
-            ProviderCatalogType.XHAMSTER -> customXhamsterCatalogues
-                .filter { it.id !in deletedCatalogIds && !disabledSet.contains(it.id) }
-                .map { it.id }
+            ProviderCatalogType.PORNHUB -> customPornhubCatalogues.map { it.id }
+            ProviderCatalogType.XHAMSTER -> customXhamsterCatalogues.map { it.id }
         }
-        if (currentSettings.catalogOrder.isEmpty()) {
-            rawIds
-        } else {
-            val baseIndexMap = HashMap<String, Int>(rawIds.size * 2)
-            rawIds.forEachIndexed { idx, id -> baseIndexMap[id] = idx }
-            val orderMap = currentSettings.catalogOrder.mapIndexed { idx, id -> id to idx }.toMap()
-            rawIds.sortedWith(
-                compareBy(
-                    { orderMap[it] ?: (1000 + (baseIndexMap[it] ?: 0)) },
-                    { baseIndexMap[it] ?: 0 }
-                )
-            )
-        }
+        ProviderCatalogueGrouping.resolveOrderedActiveMemberIds(
+            memberIds = rawIds,
+            catalogOrder = currentSettings.catalogOrder,
+            disabledCatalogIds = currentSettings.disabledCatalogIds,
+            deletedCatalogIds = deletedCatalogIds
+        )
     }
 
     val phById = remember(customPornhubCatalogues) { customPornhubCatalogues.associateBy { it.id } }
@@ -160,19 +152,25 @@ fun ProviderCatalogsScreen(
         }
     }
 
-    // Ensure unloaded member catalogues start fetching immediately when opening the provider view
+    // Ensure unloaded member catalogues without an existing error start fetching once when opened
     LaunchedEffect(provider, orderedIds) {
         when (provider) {
             ProviderCatalogType.PORNHUB -> {
                 orderedIds.mapNotNull { phById[it] }.forEach { cat ->
-                    if (customPornhubCatalogScenes[cat.id].orEmpty().isEmpty() && !loadingCatalogIds.contains(cat.id)) {
+                    if (customPornhubCatalogScenes[cat.id].orEmpty().isEmpty() &&
+                        customPornhubCatalogErrors[cat.id].isNullOrBlank() &&
+                        !loadingCatalogIds.contains(cat.id)
+                    ) {
                         viewModel.loadScenesForCustomPornhubCatalogue(cat, forceRefresh = false)
                     }
                 }
             }
             ProviderCatalogType.XHAMSTER -> {
                 orderedIds.mapNotNull { xhById[it] }.forEach { cat ->
-                    if (customXhamsterCatalogScenes[cat.id].orEmpty().isEmpty() && !loadingCatalogIds.contains(cat.id)) {
+                    if (customXhamsterCatalogScenes[cat.id].orEmpty().isEmpty() &&
+                        customXhamsterCatalogErrors[cat.id].isNullOrBlank() &&
+                        !loadingCatalogIds.contains(cat.id)
+                    ) {
                         viewModel.loadScenesForCustomXhamsterCatalogue(cat, forceRefresh = false)
                     }
                 }
@@ -188,7 +186,17 @@ fun ProviderCatalogsScreen(
     )
 
     val pullToRefreshState = rememberPullToRefreshState()
-    var isRefreshing by remember { mutableStateOf(false) }
+    var refreshRequested by remember { mutableStateOf(false) }
+    val anyProviderCatalogLoading = remember(orderedIds, loadingCatalogIds) {
+        orderedIds.any { loadingCatalogIds.contains(it) }
+    }
+    LaunchedEffect(refreshRequested, anyProviderCatalogLoading) {
+        if (refreshRequested && !anyProviderCatalogLoading) {
+            delay(250L)
+            refreshRequested = false
+        }
+    }
+    val isRefreshing = refreshRequested || (orderedIds.isNotEmpty() && anyProviderCatalogLoading && refreshRequested)
 
     val anyEmptyLoading = remember(
         provider,
@@ -250,7 +258,7 @@ fun ProviderCatalogsScreen(
                     ) { iconSize, _ ->
                         Icon(
                             imageVector = appIcon(AppIconRole.BACK),
-                            contentDescription = "Back",
+                            contentDescription = stringResource(R.string.provider_catalogs_back_cd),
                             tint = settingsColors.textPrimary,
                             modifier = Modifier.size(iconSize)
                         )
@@ -270,17 +278,33 @@ fun ProviderCatalogsScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Text(
+                            text = actorCountLabel,
+                            color = palette.textSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
                 HeaderActionIconButton(
-                    onClick = { refreshAllProviderCatalogs() },
+                    onClick = {
+                        refreshRequested = true
+                        refreshAllProviderCatalogs()
+                        if (orderedIds.isEmpty()) {
+                            coroutineScope.launch {
+                                delay(350L)
+                                refreshRequested = false
+                            }
+                        }
+                    },
                     colors = settingsColors,
                     modifier = Modifier.testTag("provider_catalogs_refresh_button")
                 ) { iconSize, _ ->
                     Icon(
                         imageVector = appIcon(AppIconRole.REFRESH),
-                        contentDescription = "Refresh $headerTitle catalogues",
+                        contentDescription = stringResource(R.string.provider_catalogs_refresh_cd, headerTitle),
                         tint = settingsColors.textPrimary,
                         modifier = Modifier.size(iconSize)
                     )
@@ -292,11 +316,13 @@ fun ProviderCatalogsScreen(
             isRefreshing = isRefreshing,
             state = pullToRefreshState,
             onRefresh = {
-                isRefreshing = true
+                refreshRequested = true
                 refreshAllProviderCatalogs()
-                coroutineScope.launch {
-                    delay(700L)
-                    isRefreshing = false
+                if (orderedIds.isEmpty()) {
+                    coroutineScope.launch {
+                        delay(350L)
+                        refreshRequested = false
+                    }
                 }
             },
             indicator = {
@@ -323,6 +349,7 @@ fun ProviderCatalogsScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
                             .padding(horizontal = 32.dp)
                             .testTag("provider_catalogs_empty_state"),
                         contentAlignment = Alignment.Center
@@ -338,14 +365,14 @@ fun ProviderCatalogsScreen(
                                 modifier = Modifier.size(48.dp)
                             )
                             Text(
-                                text = stringResource(R.string.provider_catalogs_empty_title, provider.displayName),
+                                text = stringResource(R.string.provider_catalogs_empty_title, headerTitle),
                                 color = palette.textPrimary,
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center
                             )
                             Text(
-                                text = stringResource(R.string.provider_catalogs_empty_subtitle, provider.displayName),
+                                text = stringResource(R.string.provider_catalogs_empty_subtitle, headerTitle),
                                 color = palette.textSecondary,
                                 fontSize = 13.5.sp,
                                 textAlign = TextAlign.Center
@@ -363,7 +390,7 @@ fun ProviderCatalogsScreen(
                                 allowEndStretch = true
                             )
                             .testTag("provider_catalogs_list"),
-                        contentPadding = PaddingValues(top = 12.dp, bottom = navBottomInset),
+                        contentPadding = PaddingValues(top = 12.dp, bottom = navBottomInset + 24.dp),
                         verticalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
                         itemsIndexed(
@@ -429,7 +456,7 @@ fun ProviderCatalogsScreen(
                                     animationSpec = AppMotion.DefaultIntSizeSpec,
                                     shrinkTowards = Alignment.Top
                                 ) + AppMotion.defaultScaleFadeOut(0.97f),
-                                label = "provider_catalog_remove_collapse_$catalogId"
+                                label = "provider_catalog_remove_collapse"
                             ) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     HomeCatalogCarouselSection(

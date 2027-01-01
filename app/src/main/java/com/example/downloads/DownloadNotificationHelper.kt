@@ -27,10 +27,10 @@ object DownloadNotificationHelper {
             if (existing == null) {
                 val channel = NotificationChannel(
                     CHANNEL_ID,
-                    "Scene Downloads",
+                    context.getString(R.string.notif_channel_downloads_name),
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
-                    description = "Shows progress for sequential background scene downloads"
+                    description = context.getString(R.string.notif_channel_downloads_desc)
                     setShowBadge(false)
                     enableVibration(false)
                     setSound(null, null)
@@ -60,8 +60,8 @@ object DownloadNotificationHelper {
 
         return NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_download)
-            .setContentTitle(title.ifBlank { "Downloading scene..." })
-            .setContentText(subtitle.ifBlank { "Preparing download..." })
+            .setContentTitle(title.ifBlank { context.getString(R.string.notif_download_default_title) })
+            .setContentText(subtitle.ifBlank { context.getString(R.string.notif_download_default_subtitle) })
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -133,10 +133,11 @@ object DownloadNotificationHelper {
                 openIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
+            val defaultSceneLabel = context.getString(R.string.notif_download_default_scene)
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_download)
-                .setContentTitle("Download completed")
-                .setContentText("${title.ifBlank { "Scene" }} • ${DownloadStorage.formatBytes(sizeBytes)}")
+                .setContentTitle(context.getString(R.string.notif_download_completed_title))
+                .setContentText("${title.ifBlank { defaultSceneLabel }} • ${DownloadStorage.formatBytes(sizeBytes)}")
                 .setAutoCancel(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setContentIntent(pendingIntent)
@@ -150,9 +151,8 @@ object DownloadNotificationHelper {
     fun cancelCompletedNotification(context: Context, downloadId: String) {
         if (downloadId.isBlank()) return
         runCatching {
-            val manager = NotificationManagerCompat.from(context)
-            manager.cancel(downloadId, COMPLETED_NOTIFICATION_BASE_ID)
-            manager.cancel(COMPLETED_NOTIFICATION_BASE_ID + (downloadId.hashCode() and 0x3FF))
+            NotificationManagerCompat.from(context)
+                .cancel(downloadId, COMPLETED_NOTIFICATION_BASE_ID)
         }
     }
 

@@ -32,6 +32,7 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import coil.size.Precision
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.LocalVaultPalette
@@ -487,10 +488,11 @@ fun StudioLogoBackgroundDialog(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .height(36.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (!isCustomBgEnabled) accent.copy(alpha = 0.16f)
-                        else settingsColors.buttonContainer
+                    .liquidGlassButtonSurface(
+                        isDark = !settingsColors.isLight,
+                        fallbackColor = if (!isCustomBgEnabled) accent.copy(alpha = 0.16f) else settingsColors.buttonContainer,
+                        shape = CircleShape,
+                        enabled = isCustomBgEnabled
                     )
                     .clickable(
                         role = androidx.compose.ui.semantics.Role.Button,

@@ -32,6 +32,8 @@ import com.example.R
 import com.example.data.local.entity.SettingsEntity
 import com.example.network.GoogleTranslateService
 import com.example.ui.SettingsSection
+import com.example.ui.components.glass.LocalLiquidGlassHeaderCircles
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.AppIconStyle
@@ -460,16 +462,23 @@ fun SettingsDisplaySection(
                     }
                 )
                 Spacer(modifier = Modifier.height(14.dp))
+                val useGlassDone = LocalLiquidGlassHeaderCircles.current
                 Button(
                     onClick = animatedDismiss,
                     shape = CircleShape,
+                    elevation = if (useGlassDone) null else ButtonDefaults.buttonElevation(),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = settingsColors.buttonContainer,
+                        containerColor = if (useGlassDone) Color.Transparent else settingsColors.buttonContainer,
                         contentColor = settingsColors.textPrimary
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 48.dp)
+                        .liquidGlassButtonSurface(
+                            isDark = !settingsColors.isLight,
+                            fallbackColor = settingsColors.buttonContainer,
+                            shape = CircleShape
+                        )
                 ) {
                     Text(
                         text = "Done",
@@ -614,147 +623,6 @@ fun SettingsSampleDataSection(
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-/**
- * Clean, streamlined Notifications settings matching the flat reference style:
- * 1. Allow notifications toggle card + helper caption underneath
- * 2. Send Test Notification card + inline feedback + helper caption
- * 3. Battery protection card (Smart Power Guard + direct Battery Optimization) + helper caption
- */
-@Composable
-fun SettingsNotificationsSection(
-    modifier: Modifier = Modifier,
-    hasPermission: Boolean,
-    isSendingTest: Boolean = false,
-    statusMessage: String,
-    monitoredActorsCount: Int,
-    monitoredStudiosCount: Int,
-    smartPowerGuardEnabled: Boolean = true,
-    isBatteryOptimizationIgnored: Boolean = false,
-    onRequestPermission: () -> Unit,
-    onOpenSystemSettings: () -> Unit,
-    onSendTestNotification: () -> Unit = {},
-    onSmartPowerGuardChange: (Boolean) -> Unit = {},
-    onOpenBatteryOptimizationSettings: () -> Unit = {}
-) {
-    val settingsColors = rememberSettingsColors()
-
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(SettingsTokens.GroupSpacing)
-    ) {
-        // 1. Allow Notifications
-        Column {
-            GroupedCard {
-                SettingsRow(
-                    title = "Allow notifications",
-                    trailing = {
-                        AppSwitch(
-                            checked = hasPermission,
-                            onCheckedChange = { wantEnabled ->
-                                if (wantEnabled && !hasPermission) {
-                                    onRequestPermission()
-                                } else {
-                                    onOpenSystemSettings()
-                                }
-                            },
-                            modifier = Modifier.testTag("settings_allow_notifications_switch")
-                        )
-                    },
-                    onClick = if (hasPermission) onOpenSystemSettings else onRequestPermission,
-                    modifier = Modifier.testTag("settings_grant_notification_permission_button")
-                )
-            }
-        }
-
-        // 2. Send Test Notification
-        Column {
-            SettingsSectionHeader(text = "Testing")
-            GroupedCard {
-                SettingsRow(
-                    title = if (isSendingTest) "Sending Test Notification..." else "Send Test Notification",
-                    iconRole = AppIconRole.NOTIFICATION,
-                    trailing = {
-                        if (isSendingTest) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = settingsColors.textPrimary
-                            )
-                        } else {
-                            SettingsNavigationChevron()
-                        }
-                    },
-                    onClick = if (isSendingTest) null else onSendTestNotification,
-                    modifier = Modifier.testTag("settings_send_test_notification_button")
-                )
-
-                SettingsExpandableVisibility(
-                    visible = statusMessage.isNotBlank(),
-                    label = "notification_status_feedback"
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        SettingsDivider()
-                        Text(
-                            text = statusMessage,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp
-                            ),
-                            color = settingsColors.textSecondary,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // 3. Battery Protection (matches reference Devices card + footer style)
-        Column {
-            SettingsSectionHeader(text = "Battery protection")
-            GroupedCard {
-                SettingsRow(
-                    title = "Smart Power Guard",
-                    trailing = {
-                        AppSwitch(
-                            checked = smartPowerGuardEnabled,
-                            onCheckedChange = onSmartPowerGuardChange,
-                            modifier = Modifier.testTag("settings_smart_power_guard_switch")
-                        )
-                    },
-                    onClick = { onSmartPowerGuardChange(!smartPowerGuardEnabled) },
-                    modifier = Modifier.testTag("settings_smart_power_guard_row")
-                )
-
-                SettingsDivider()
-
-                SettingsRow(
-                    title = "Battery Optimization",
-                    trailing = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = if (isBatteryOptimizationIgnored) "Unrestricted" else "Optimize",
-                                color = if (isBatteryOptimizationIgnored) {
-                                    settingsColors.textSecondary
-                                } else {
-                                    settingsColors.danger
-                                },
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            SettingsNavigationChevron()
-                        }
-                    },
-                    onClick = onOpenBatteryOptimizationSettings,
-                    modifier = Modifier.testTag("settings_battery_optimization_button")
-                )
             }
         }
     }

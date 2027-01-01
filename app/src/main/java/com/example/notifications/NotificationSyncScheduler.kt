@@ -57,6 +57,18 @@ object NotificationSyncScheduler {
         }
     }
 
+    suspend fun reconcilePeriodicSyncSchedule(context: Context, updateExisting: Boolean = false) {
+        val appContext = context.applicationContext
+        val hasSources = runCatching {
+            NotificationSyncEngine.hasAnyMonitoredSources(appContext)
+        }.getOrDefault(false)
+        if (hasSources) {
+            ensurePeriodicSyncScheduled(appContext, updateExisting = updateExisting)
+        } else {
+            cancelPeriodicSync(appContext)
+        }
+    }
+
     fun cancelPeriodicSync(context: Context) {
         runCatching {
             WorkManager.getInstance(context.applicationContext)

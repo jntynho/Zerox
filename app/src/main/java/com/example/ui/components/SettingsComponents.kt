@@ -203,7 +203,7 @@ data class SettingsColors(
 
 internal fun settingsColorsFor(isLight: Boolean, isAmoled: Boolean): SettingsColors {
     val florid = com.example.ui.theme.FloridColorEngine.fromSeed(
-        seedColor = Color(0xFFF33333),
+        seedColor = Color(0xFFFFFFFF),
         isDark = !isLight,
         tintStrength = com.example.ui.theme.SurfaceTintStrength.DEFAULT,
         isAmoled = isAmoled

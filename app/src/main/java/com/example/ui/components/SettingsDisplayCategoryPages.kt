@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -24,6 +25,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.entity.SettingsEntity
 import com.example.ui.SettingsSection
+import com.example.ui.components.glass.LocalLiquidGlassHeaderCircles
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.AppIconStyle
@@ -419,16 +422,23 @@ fun SettingsDisplayThemeColorsPage(
                 }
             )
             Spacer(modifier = Modifier.height(14.dp))
+            val useGlassDone = LocalLiquidGlassHeaderCircles.current
             Button(
                 onClick = animatedDismiss,
                 shape = CircleShape,
+                elevation = if (useGlassDone) null else ButtonDefaults.buttonElevation(),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = settingsColors.buttonContainer,
+                    containerColor = if (useGlassDone) Color.Transparent else settingsColors.buttonContainer,
                     contentColor = settingsColors.textPrimary
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 48.dp)
+                    .liquidGlassButtonSurface(
+                        isDark = !settingsColors.isLight,
+                        fallbackColor = settingsColors.buttonContainer,
+                        shape = CircleShape
+                    )
             ) {
                 Text(
                     text = "Done",

@@ -3,7 +3,9 @@ package com.example.notifications
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.example.GoonyApplication
 import com.example.data.util.SceneNotificationHelper
+import kotlinx.coroutines.launch
 
 /**
  * Restores periodic background notification monitoring after device reboots
@@ -19,8 +21,16 @@ class BootCompletedReceiver : BroadcastReceiver() {
             action == "com.htc.intent.action.QUICKBOOT_POWERON"
         if (!supported) return
 
-        NotificationSyncMetadata.initialize(context)
-        SceneNotificationHelper.ensureChannelCreated(context)
-        NotificationSyncScheduler.ensurePeriodicSyncScheduled(context)
+        val appContext = context.applicationContext
+        val pendingResult = goAsync()
+        GoonyApplication.appScope.launch {
+            try {
+                NotificationSyncMetadata.initialize(appContext)
+                SceneNotificationHelper.ensureChannelCreated(appContext)
+                NotificationSyncScheduler.reconcilePeriodicSyncSchedule(appContext)
+            } finally {
+                pendingResult.finish()
+            }
+        }
     }
 }

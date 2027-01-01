@@ -87,8 +87,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
-private object SplashIconBitmapCache {
+internal object SplashIconBitmapCache {
     private val cache = ConcurrentHashMap<Long, ImageBitmap>()
+    private val byResFallback = ConcurrentHashMap<Int, ImageBitmap>()
 
     fun key(resId: Int, targetPx: Int, opaqueRgb565: Boolean): Long {
         return (resId.toLong() shl 20) xor (targetPx.toLong() shl 1) xor (if (opaqueRgb565) 1L else 0L)
@@ -97,10 +98,52 @@ private object SplashIconBitmapCache {
     fun get(resId: Int, targetPx: Int, opaqueRgb565: Boolean): ImageBitmap? =
         cache[key(resId, targetPx, opaqueRgb565)]
 
+    fun getAnyForRes(resId: Int): ImageBitmap? = byResFallback[resId]
+
     fun put(resId: Int, targetPx: Int, opaqueRgb565: Boolean, bitmap: ImageBitmap) {
-        if (cache.size > 4) cache.clear()
+        if (cache.size > 4) {
+            cache.clear()
+            byResFallback.clear()
+        }
         cache[key(resId, targetPx, opaqueRgb565)] = bitmap
+        byResFallback[resId] = bitmap
     }
+
+    fun prewarm(
+        context: android.content.Context,
+        @DrawableRes resId: Int,
+        targetPx: Int,
+        opaqueRgb565: Boolean = false
+    ) {
+        val safeTarget = targetPx.coerceIn(64, 512)
+        if (get(resId, safeTarget, opaqueRgb565) != null) return
+        decodeDownsampled(context.applicationContext, resId, safeTarget, opaqueRgb565)?.let { decoded ->
+            put(resId, safeTarget, opaqueRgb565, decoded)
+        }
+    }
+
+    internal fun decodeDownsampled(
+        context: android.content.Context,
+        @DrawableRes resId: Int,
+        safeTarget: Int,
+        opaqueRgb565: Boolean
+    ): ImageBitmap? = runCatching {
+        val resources = context.resources
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeResource(resources, resId, bounds)
+        val srcMin = minOf(bounds.outWidth, bounds.outHeight)
+        if (srcMin <= 0) return@runCatching null
+        var sampleSize = 1
+        while ((srcMin / (sampleSize * 2)) >= safeTarget) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = if (opaqueRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+            inScaled = false
+        }
+        BitmapFactory.decodeResource(resources, resId, decodeOpts)?.asImageBitmap()
+    }.getOrNull()
 }
 
 private data class SplashMetrics(
@@ -129,6 +172,7 @@ fun LoadingScreen(
     showSplashVisuals: Boolean = true,
     isReducedMotion: Boolean = false,
     isBlockingInput: Boolean = true,
+    isBackendReady: Boolean = false,
     isLightTheme: Boolean? = null,
     isAmoledTheme: Boolean? = null,
     exitProgressProvider: () -> Float = { 0f },
@@ -178,10 +222,13 @@ fun LoadingScreen(
             .testTag("loading_screen_root")
             .then(inputGuardModifier)
     ) {
-        // Warmup bridge (icons, lightweight singletons, fonts, and safe post-frame shader pass)
+        // Warmup bridge (real animations, Liquid Glass optics, shimmers, icons, fonts, and blur cache)
+        // Mounted BEFORE the opaque splash curtain so nothing can ever tint the visible splash screen.
         if (isBlockingInput && showSplashVisuals) {
             UiEngineWarmupSandbox(
                 settings = settings,
+                isDark = !isLight,
+                isBackendReady = isBackendReady,
                 isReducedMotion = isReducedMotion,
                 onProgressUpdate = onWarmupProgress,
                 onWarmupComplete = onWarmupComplete
@@ -435,27 +482,15 @@ private fun rememberDownsampledIconBitmapAsync(
     val safeTarget = targetPx.coerceIn(64, 512)
     val cached = remember(resId, safeTarget, opaqueRgb565) {
         SplashIconBitmapCache.get(resId, safeTarget, opaqueRgb565)
+            ?: SplashIconBitmapCache.getAnyForRes(resId)
     }
     val bitmap by produceState(initialValue = cached, resId, safeTarget, opaqueRgb565) {
-        if (value != null) return@produceState
+        if (SplashIconBitmapCache.get(resId, safeTarget, opaqueRgb565) != null) {
+            value = SplashIconBitmapCache.get(resId, safeTarget, opaqueRgb565)
+            return@produceState
+        }
         val decoded = withContext(Dispatchers.IO) {
-            runCatching {
-                val resources = context.resources
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeResource(resources, resId, bounds)
-                val srcMin = minOf(bounds.outWidth, bounds.outHeight)
-                if (srcMin <= 0) return@runCatching null
-                var sampleSize = 1
-                while ((srcMin / (sampleSize * 2)) >= safeTarget) {
-                    sampleSize *= 2
-                }
-                val decodeOpts = BitmapFactory.Options().apply {
-                    inSampleSize = sampleSize
-                    inPreferredConfig = if (opaqueRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
-                    inScaled = false
-                }
-                BitmapFactory.decodeResource(resources, resId, decodeOpts)?.asImageBitmap()
-            }.getOrNull()
+            SplashIconBitmapCache.decodeDownsampled(context, resId, safeTarget, opaqueRgb565)
         }
         if (decoded != null) {
             SplashIconBitmapCache.put(resId, safeTarget, opaqueRgb565, decoded)

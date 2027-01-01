@@ -82,6 +82,7 @@ import com.example.ui.components.rememberRestorableLazyGridState
 import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.scrollToTopAndReset
 import com.example.ui.components.topheadInlineSearchTransitionSpec
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.appHeaderBackground
 import com.example.ui.theme.appScaffoldContainerColor
@@ -356,8 +357,11 @@ fun KanimeSavedScreen(
                             modifier = Modifier
                                 .pressSpring(resetInteraction, 0.94f)
                                 .height(KANIME_CHIP_VISUAL_HEIGHT)
-                                .clip(CircleShape)
-                                .background(settingsColors.buttonContainer)
+                                .liquidGlassButtonSurface(
+                                    isDark = !settingsColors.isLight,
+                                    fallbackColor = settingsColors.buttonContainer,
+                                    shape = CircleShape
+                                )
                                 .indication(resetInteraction, LocalIndication.current)
                                 .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center

@@ -179,7 +179,6 @@ fun NotificationsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val customPornhubCatalogues by viewModel.customPornhubCatalogues.collectAsStateWithLifecycle()
     val customXhamsterCatalogues by viewModel.customXhamsterCatalogues.collectAsStateWithLifecycle()
-    val deletedCatalogIds by viewModel.deletedCatalogIds.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(NotificationFilterTab.ALL) }
     var showFilterSheet by rememberSaveable { mutableStateOf(false) }
@@ -226,7 +225,7 @@ fun NotificationsScreen(
         viewModel.clearBackgroundLockSuppression()
         hasSystemNotificationPermission = granted && SceneNotificationHelper.hasNotificationPermission(context)
         if (granted) {
-            Toast.makeText(context, "Phone notifications enabled", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.notif_perm_enabled_toast), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -278,19 +277,17 @@ fun NotificationsScreen(
     val runManualRefreshCheck: () -> Unit = {
         if (!isChecking) {
             viewModel.checkNewScenesForNotifications { newFound ->
-                val msg = if (newFound > 0) {
-                    "Found $newFound new notification${if (newFound > 1) "s" else ""}!"
-                } else {
-                    "Everything is up to date"
+                val msg = when {
+                    newFound == 1 -> context.getString(R.string.notif_check_found_one)
+                    newFound > 1 -> context.getString(R.string.notif_check_found_many, newFound)
+                    else -> context.getString(R.string.notif_check_up_to_date)
                 }
                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             }
+        } else {
+            Toast.makeText(context, context.getString(R.string.notif_check_still_running), Toast.LENGTH_SHORT).show()
         }
     }
-
-    val savedOnlyhavenCreators by viewModel.savedOnlyhavenCreators.collectAsStateWithLifecycle()
-    val savedPawchiveCreators by viewModel.savedPawchiveCreators.collectAsStateWithLifecycle()
-    val backgroundSyncState by viewModel.backgroundSyncState.collectAsStateWithLifecycle()
 
     val savedNonSexMexActorIndex = remember(allActors) {
         com.example.data.util.ActorLookupIndex(
@@ -372,8 +369,6 @@ fun NotificationsScreen(
     val catalogueCount = remember(effectiveTabByNotificationId) {
         effectiveTabByNotificationId.values.count { it == NotificationFilterTab.CATALOGUES }
     }
-    val monitoredOnlyhavenCount = 0
-    val monitoredCataloguesCount = 0
 
     val filteredNotifications = remember(notifications, selectedTab, effectiveTabByNotificationId) {
         when (selectedTab) {
@@ -398,8 +393,8 @@ fun NotificationsScreen(
         filteredNotifications.filter { it.isRead }
     }
 
-    val notificationsListItemCount = (if (unreadFiltered.isNotEmpty()) 1 else 0) +
-        (if (earlierFiltered.isNotEmpty()) 1 else 0)
+    val notificationsListItemCount = (if (unreadFiltered.isNotEmpty()) 1 + unreadFiltered.size else 0) +
+        (if (earlierFiltered.isNotEmpty()) 1 + earlierFiltered.size else 0)
     val notificationsListState = com.example.ui.components.rememberRestorableLazyListState(
         scrollKey = "notifications_list_${selectedTab.name}",
         viewModel = viewModel,
@@ -439,7 +434,7 @@ fun NotificationsScreen(
                             NotificationFilterTab.UNREAD -> "Only updates you haven't opened yet"
                             NotificationFilterTab.ACTORS -> "New scenes from saved actors & models"
                             NotificationFilterTab.STUDIOS -> "New scenes from saved studios"
-                            NotificationFilterTab.CATALOGUES -> "New scenes from SexMex, PornHub & xHamster"
+                            NotificationFilterTab.CATALOGUES -> "Updates from SexMex, Pornhub & XHamster history"
                         },
                         iconRole = iconRole,
                         selected = isSelected,
@@ -555,10 +550,8 @@ fun NotificationsScreen(
         unreadCount > 0 -> "All · $unreadCount unread"
         notifications.isNotEmpty() -> "All · ${notifications.size} total"
         else -> buildList {
-            val totalModels = allActors.size + monitoredOnlyhavenCount
-            if (totalModels > 0) add("$totalModels actor${if (totalModels == 1) "" else "s"}")
+            if (allActors.isNotEmpty()) add("${allActors.size} actor${if (allActors.size == 1) "" else "s"}")
             if (allStudios.isNotEmpty()) add("${allStudios.size} studio${if (allStudios.size == 1) "" else "s"}")
-            if (monitoredCataloguesCount > 0) add("$monitoredCataloguesCount catalogue${if (monitoredCataloguesCount == 1) "" else "s"}")
         }.joinToString(" · ").ifEmpty { "0 sources monitored" }
     }
 
@@ -642,6 +635,7 @@ fun NotificationsScreen(
                             }
                             Button(
                                 onClick = {
+                                    viewModel.suppressNextBackgroundLock()
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                         !SceneNotificationHelper.shouldOpenSettingsForPermission(context)
                                     ) {
@@ -745,8 +739,7 @@ fun NotificationsScreen(
                                     text = if (selectedTab != NotificationFilterTab.ALL && notifications.isNotEmpty()) {
                                         "There are no notifications matching \"${selectedTab.label}\". Switch back to All or check for new releases."
                                     } else {
-                                        val totalActors = allActors.size + monitoredOnlyhavenCount
-                                        "Monitoring $totalActors actor${if (totalActors == 1) "" else "s"}, ${allStudios.size} studio${if (allStudios.size == 1) "" else "s"}, and $monitoredCataloguesCount enabled catalogue${if (monitoredCataloguesCount == 1) "" else "s"}. Today's new releases will appear here automatically."
+                                        "Monitoring ${allActors.size} actor${if (allActors.size == 1) "" else "s"} and ${allStudios.size} studio${if (allStudios.size == 1) "" else "s"}. New releases will appear here automatically."
                                     },
                                     color = colors.textSecondary,
                                     fontSize = 13.5.sp,
@@ -820,109 +813,123 @@ fun NotificationsScreen(
                             top = 8.dp,
                             bottom = LocalNavBarBottomInset.current + 24.dp
                         ),
-                        verticalArrangement = Arrangement.spacedBy(SettingsTokens.GroupSpacing)
+                        verticalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
                         val activeUnreadCount = unreadFiltered.count { deletingIds[it.id] != true }
                         val activeEarlierCount = earlierFiltered.count { deletingIds[it.id] != true }
+                        val cardRadius = 22.dp
 
                         if (unreadFiltered.isNotEmpty()) {
-                            item(key = "section_unread") {
+                            item(key = "section_unread_header") {
                                 val displayedUnreadCount = if (activeUnreadCount > 0) activeUnreadCount else unreadFiltered.size
                                 androidx.compose.animation.AnimatedVisibility(
                                     visible = activeUnreadCount > 0,
                                     enter = EnterTransition.None,
                                     exit = com.example.ui.components.AppMotion.DefaultShrinkVertically,
-                                    label = "notifications_unread_section_collapse"
+                                    label = "notifications_unread_header_collapse"
                                 ) {
-                                    Column(modifier = Modifier.fillMaxWidth()) {
-                                        SettingsSectionHeader(
-                                            text = if (selectedTab == NotificationFilterTab.UNREAD) {
-                                                "Unread ($displayedUnreadCount)"
-                                            } else {
-                                                "New ($displayedUnreadCount)"
-                                            }
-                                        )
-                                        GroupedCard(colors = colors) {
-                                            unreadFiltered.forEachIndexed { index, notification ->
-                                                val isDeleting = deletingIds[notification.id] == true
-                                                val hasActiveBefore = unreadFiltered
-                                                    .take(index)
-                                                    .any { deletingIds[it.id] != true }
-
-                                                key(notification.id) {
-                                                    AnimatedVisibility(
-                                                        visible = !isDeleting,
-                                                        enter = EnterTransition.None,
-                                                        exit = shrinkVertically(
-                                                            animationSpec = com.example.ui.components.AppMotion.DefaultIntSizeSpec,
-                                                            shrinkTowards = Alignment.Top
-                                                        ) + com.example.ui.components.AppMotion.defaultScaleFadeOut(0.96f),
-                                                        label = "notification_unread_row_collapse"
-                                                    ) {
-                                                        val resolvedMatch = resolveNotificationMatchContext(
-                                                            notification = notification,
-                                                            savedNonSexMexActorIndex = savedNonSexMexActorIndex,
-                                                            followedSexMexActors = followedSexMexActors,
-                                                            studiosByLookupKey = studiosByLookupKey
-                                                        )
-                                                        val matchedActor = resolvedMatch.matchedActor
-                                                        val matchedStudio = resolvedMatch.matchedStudio
-                                                        val matchedCatalogueAvatar = customCatalogueAvatarById[resolvedMatch.srcIdKey]
-
-                                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                                            AnimatedVisibility(
-                                                                visible = hasActiveBefore,
-                                                                enter = EnterTransition.None,
-                                                                exit = com.example.ui.components.AppMotion.DefaultShrinkVertically,
-                                                                label = "notification_unread_divider_collapse"
-                                                            ) {
-                                                                SettingsDivider(colors = colors)
-                                                            }
-                                                            NotificationSettingsRow(
-                                                                notification = notification,
-                                                                matchedActor = matchedActor,
-                                                                matchedStudio = matchedStudio,
-                                                                customCatalogueAvatarUrl = matchedCatalogueAvatar,
-                                                                stashDbApiKey = settings.stashDbApiKey,
-                                                                javstashApiKey = settings.javstashApiKey,
-                                                                blurCovers = settings.blurCovers,
-                                                                colors = colors,
-                                                                accent = accent,
-                                                                onBackfillSourceImage = { resolvedUrl ->
-                                                                    viewModel.backfillNotificationSourceImage(
-                                                                        notification = notification,
-                                                                        resolvedImageUrl = resolvedUrl,
-                                                                        matchedActor = matchedActor,
-                                                                        matchedStudio = matchedStudio
-                                                                    )
-                                                                },
-                                                                onClick = {
-                                                                    if (!isDeleting) {
-                                                                        viewModel.openNotificationScene(notification)
-                                                                    }
-                                                                },
-                                                                onDelete = { requestAnimatedDelete(notification.id) }
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                    SettingsSectionHeader(
+                                        text = if (selectedTab == NotificationFilterTab.UNREAD) {
+                                            "Unread ($displayedUnreadCount)"
+                                        } else {
+                                            "New ($displayedUnreadCount)"
                                         }
+                                    )
+                                }
+                            }
+                            items(
+                                count = unreadFiltered.size,
+                                key = { idx -> "unread_${unreadFiltered[idx].id}" }
+                            ) { index ->
+                                val notification = unreadFiltered[index]
+                                val isDeleting = deletingIds[notification.id] == true
+                                val isFirstActive = unreadFiltered.take(index).none { deletingIds[it.id] != true }
+                                val isLastActive = unreadFiltered.drop(index + 1).none { deletingIds[it.id] != true }
+                                val shape = androidx.compose.foundation.shape.RoundedCornerShape(
+                                    topStart = if (isFirstActive) cardRadius else 0.dp,
+                                    topEnd = if (isFirstActive) cardRadius else 0.dp,
+                                    bottomStart = if (isLastActive) cardRadius else 0.dp,
+                                    bottomEnd = if (isLastActive) cardRadius else 0.dp
+                                )
+                                val resolvedMatch = remember(
+                                    notification.id,
+                                    notification.sourceId,
+                                    notification.sourceName,
+                                    notification.sourceType,
+                                    notification.studioId,
+                                    notification.studioName,
+                                    savedNonSexMexActorIndex,
+                                    followedSexMexActors,
+                                    studiosByLookupKey
+                                ) {
+                                    resolveNotificationMatchContext(
+                                        notification = notification,
+                                        savedNonSexMexActorIndex = savedNonSexMexActorIndex,
+                                        followedSexMexActors = followedSexMexActors,
+                                        studiosByLookupKey = studiosByLookupKey
+                                    )
+                                }
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = !isDeleting,
+                                    enter = EnterTransition.None,
+                                    exit = shrinkVertically(
+                                        animationSpec = com.example.ui.components.AppMotion.DefaultIntSizeSpec,
+                                        shrinkTowards = Alignment.Top
+                                    ) + com.example.ui.components.AppMotion.defaultScaleFadeOut(0.96f),
+                                    label = "notification_unread_row_collapse"
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(shape)
+                                            .background(colors.cardContainer)
+                                    ) {
+                                        if (!isFirstActive) {
+                                            SettingsDivider(colors = colors)
+                                        }
+                                        NotificationSettingsRow(
+                                            notification = notification,
+                                            matchedActor = resolvedMatch.matchedActor,
+                                            matchedStudio = resolvedMatch.matchedStudio,
+                                            customCatalogueAvatarUrl = customCatalogueAvatarById[resolvedMatch.srcIdKey],
+                                            stashDbApiKey = settings.stashDbApiKey,
+                                            javstashApiKey = settings.javstashApiKey,
+                                            blurCovers = settings.blurCovers,
+                                            colors = colors,
+                                            accent = accent,
+                                            onBackfillSourceImage = { resolvedUrl ->
+                                                viewModel.backfillNotificationSourceImage(
+                                                    notification = notification,
+                                                    resolvedImageUrl = resolvedUrl,
+                                                    matchedActor = resolvedMatch.matchedActor,
+                                                    matchedStudio = resolvedMatch.matchedStudio
+                                                )
+                                            },
+                                            onClick = {
+                                                if (!isDeleting) {
+                                                    viewModel.openNotificationScene(notification)
+                                                }
+                                            },
+                                            onDelete = { requestAnimatedDelete(notification.id) }
+                                        )
                                     }
                                 }
                             }
                         }
 
                         if (earlierFiltered.isNotEmpty()) {
-                            item(key = "section_earlier") {
+                            item(key = "section_earlier_header") {
                                 val displayedEarlierCount = if (activeEarlierCount > 0) activeEarlierCount else earlierFiltered.size
                                 androidx.compose.animation.AnimatedVisibility(
                                     visible = activeEarlierCount > 0,
                                     enter = EnterTransition.None,
                                     exit = com.example.ui.components.AppMotion.DefaultShrinkVertically,
-                                    label = "notifications_earlier_section_collapse"
+                                    label = "notifications_earlier_header_collapse"
                                 ) {
                                     Column(modifier = Modifier.fillMaxWidth()) {
+                                        if (activeUnreadCount > 0) {
+                                            Spacer(modifier = Modifier.height(SettingsTokens.GroupSpacing))
+                                        }
                                         SettingsSectionHeader(
                                             text = if (activeUnreadCount > 0) {
                                                 "Earlier ($displayedEarlierCount)"
@@ -930,72 +937,84 @@ fun NotificationsScreen(
                                                 "${selectedTab.label} ($displayedEarlierCount)"
                                             }
                                         )
-                                        GroupedCard(colors = colors) {
-                                            earlierFiltered.forEachIndexed { index, notification ->
-                                                val isDeleting = deletingIds[notification.id] == true
-                                                val hasActiveBefore = earlierFiltered
-                                                    .take(index)
-                                                    .any { deletingIds[it.id] != true }
-
-                                                key(notification.id) {
-                                                    AnimatedVisibility(
-                                                        visible = !isDeleting,
-                                                        enter = EnterTransition.None,
-                                                        exit = shrinkVertically(
-                                                            animationSpec = com.example.ui.components.AppMotion.DefaultIntSizeSpec,
-                                                            shrinkTowards = Alignment.Top
-                                                        ) + com.example.ui.components.AppMotion.defaultScaleFadeOut(0.96f),
-                                                        label = "notification_earlier_row_collapse"
-                                                    ) {
-                                                        val resolvedMatch = resolveNotificationMatchContext(
-                                                            notification = notification,
-                                                            savedNonSexMexActorIndex = savedNonSexMexActorIndex,
-                                                            followedSexMexActors = followedSexMexActors,
-                                                            studiosByLookupKey = studiosByLookupKey
-                                                        )
-                                                        val matchedActor = resolvedMatch.matchedActor
-                                                        val matchedStudio = resolvedMatch.matchedStudio
-                                                        val matchedCatalogueAvatar = customCatalogueAvatarById[resolvedMatch.srcIdKey]
-
-                                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                                            AnimatedVisibility(
-                                                                visible = hasActiveBefore,
-                                                                enter = EnterTransition.None,
-                                                                exit = com.example.ui.components.AppMotion.DefaultShrinkVertically,
-                                                                label = "notification_earlier_divider_collapse"
-                                                            ) {
-                                                                SettingsDivider(colors = colors)
-                                                            }
-                                                            NotificationSettingsRow(
-                                                                notification = notification,
-                                                                matchedActor = matchedActor,
-                                                                matchedStudio = matchedStudio,
-                                                                customCatalogueAvatarUrl = matchedCatalogueAvatar,
-                                                                stashDbApiKey = settings.stashDbApiKey,
-                                                                javstashApiKey = settings.javstashApiKey,
-                                                                blurCovers = settings.blurCovers,
-                                                                colors = colors,
-                                                                accent = accent,
-                                                                onBackfillSourceImage = { resolvedUrl ->
-                                                                    viewModel.backfillNotificationSourceImage(
-                                                                        notification = notification,
-                                                                        resolvedImageUrl = resolvedUrl,
-                                                                        matchedActor = matchedActor,
-                                                                        matchedStudio = matchedStudio
-                                                                    )
-                                                                },
-                                                                onClick = {
-                                                                    if (!isDeleting) {
-                                                                        viewModel.openNotificationScene(notification)
-                                                                    }
-                                                                },
-                                                                onDelete = { requestAnimatedDelete(notification.id) }
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                    }
+                                }
+                            }
+                            items(
+                                count = earlierFiltered.size,
+                                key = { idx -> "earlier_${earlierFiltered[idx].id}" }
+                            ) { index ->
+                                val notification = earlierFiltered[index]
+                                val isDeleting = deletingIds[notification.id] == true
+                                val isFirstActive = earlierFiltered.take(index).none { deletingIds[it.id] != true }
+                                val isLastActive = earlierFiltered.drop(index + 1).none { deletingIds[it.id] != true }
+                                val shape = androidx.compose.foundation.shape.RoundedCornerShape(
+                                    topStart = if (isFirstActive) cardRadius else 0.dp,
+                                    topEnd = if (isFirstActive) cardRadius else 0.dp,
+                                    bottomStart = if (isLastActive) cardRadius else 0.dp,
+                                    bottomEnd = if (isLastActive) cardRadius else 0.dp
+                                )
+                                val resolvedMatch = remember(
+                                    notification.id,
+                                    notification.sourceId,
+                                    notification.sourceName,
+                                    notification.sourceType,
+                                    notification.studioId,
+                                    notification.studioName,
+                                    savedNonSexMexActorIndex,
+                                    followedSexMexActors,
+                                    studiosByLookupKey
+                                ) {
+                                    resolveNotificationMatchContext(
+                                        notification = notification,
+                                        savedNonSexMexActorIndex = savedNonSexMexActorIndex,
+                                        followedSexMexActors = followedSexMexActors,
+                                        studiosByLookupKey = studiosByLookupKey
+                                    )
+                                }
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = !isDeleting,
+                                    enter = EnterTransition.None,
+                                    exit = shrinkVertically(
+                                        animationSpec = com.example.ui.components.AppMotion.DefaultIntSizeSpec,
+                                        shrinkTowards = Alignment.Top
+                                    ) + com.example.ui.components.AppMotion.defaultScaleFadeOut(0.96f),
+                                    label = "notification_earlier_row_collapse"
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(shape)
+                                            .background(colors.cardContainer)
+                                    ) {
+                                        if (!isFirstActive) {
+                                            SettingsDivider(colors = colors)
                                         }
+                                        NotificationSettingsRow(
+                                            notification = notification,
+                                            matchedActor = resolvedMatch.matchedActor,
+                                            matchedStudio = resolvedMatch.matchedStudio,
+                                            customCatalogueAvatarUrl = customCatalogueAvatarById[resolvedMatch.srcIdKey],
+                                            stashDbApiKey = settings.stashDbApiKey,
+                                            javstashApiKey = settings.javstashApiKey,
+                                            blurCovers = settings.blurCovers,
+                                            colors = colors,
+                                            accent = accent,
+                                            onBackfillSourceImage = { resolvedUrl ->
+                                                viewModel.backfillNotificationSourceImage(
+                                                    notification = notification,
+                                                    resolvedImageUrl = resolvedUrl,
+                                                    matchedActor = resolvedMatch.matchedActor,
+                                                    matchedStudio = resolvedMatch.matchedStudio
+                                                )
+                                            },
+                                            onClick = {
+                                                if (!isDeleting) {
+                                                    viewModel.openNotificationScene(notification)
+                                                }
+                                            },
+                                            onDelete = { requestAnimatedDelete(notification.id) }
+                                        )
                                     }
                                 }
                             }
@@ -1210,11 +1229,13 @@ private fun NotificationSettingsRow(
         }
     }
 
-    val studioCustomBg = remember(matchedStudio?.logoBgColor) {
-        if (!matchedStudio?.logoBgColor.isNullOrBlank()) {
-            parseHexColor(matchedStudio!!.logoBgColor, Color(0xFF000000))
-        } else {
-            Color(0xFF000000)
+    val hasExplicitStudioBg = !matchedStudio?.logoBgColor.isNullOrBlank() || isSexMexStudio
+    val studioCustomBg = remember(matchedStudio?.logoBgColor, isSexMexStudio, colors.buttonContainer) {
+        when {
+            !matchedStudio?.logoBgColor.isNullOrBlank() ->
+                parseHexColor(matchedStudio!!.logoBgColor, Color(0xFF000000))
+            isSexMexStudio -> Color(0xFF000000)
+            else -> colors.buttonContainer
         }
     }
 
@@ -1330,7 +1351,7 @@ private fun NotificationSettingsRow(
                     else -> {
                         Text(
                             text = presentation.displaySourceName.trim().take(1).uppercase(Locale.US).ifEmpty { "?" },
-                            color = Color.White.copy(alpha = 0.85f),
+                            color = if (hasExplicitStudioBg) Color.White.copy(alpha = 0.85f) else colors.textSecondary,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -1659,7 +1680,6 @@ internal fun resolveNotificationRowPresentation(
 
     val displaySourceName = if (
         isStudioSource &&
-        !notification.isRead &&
         matchedStudio != null &&
         matchedStudio.isJavStash == notification.isJavStash
     ) {
@@ -1689,13 +1709,13 @@ internal fun resolveNotificationRowPresentation(
                 }
             }
             isPornhubCatalogue -> {
-                add("PornHub")
+                add("Pornhub")
                 if (!notification.sceneDate.isNullOrBlank()) {
                     add(notification.sceneDate)
                 }
             }
             isXhamsterCatalogue -> {
-                add("xHamster")
+                add("XHamster")
                 if (!notification.sceneDate.isNullOrBlank()) {
                     add(notification.sceneDate)
                 }
@@ -1812,7 +1832,7 @@ private fun resolveMatchedStudioForNotification(
             ?.takeIf { it.isNotEmpty() }
             ?.let { studiosByLookupKey["name:$it"] }
 
-    if (!notification.isRead && directMatched != null && directMatched.isJavStash == notification.isJavStash) {
+    if (directMatched != null && directMatched.isJavStash == notification.isJavStash) {
         return directMatched
     }
 

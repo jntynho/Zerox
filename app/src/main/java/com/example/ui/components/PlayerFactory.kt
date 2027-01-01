@@ -190,11 +190,12 @@ object PlayerFactory {
             url.startsWith("android.resource://", ignoreCase = true)
 
         val isPornhubCdn = OkHttpMediaDataSource.isPornhubCdnHost(url)
+        val isChaturbateCdn = OkHttpMediaDataSource.isChaturbateCdnHost(url)
 
         // Bridge session cookies from NetworkClient.inMemoryCookieJar into ExoPlayer requests
-        // (skip for Pornhub CDN hosts where cross-domain pornhub.com cookies cause HTTP 403/400)
+        // (skip for Pornhub & Chaturbate CDN hosts where cross-domain site cookies cause HTTP 403/400)
         val hasExplicitCookie = customHeaders.keys.any { it.equals("Cookie", ignoreCase = true) }
-        if (!isLocalUri && !isRtspStream && !isPornhubCdn && !hasExplicitCookie) {
+        if (!isLocalUri && !isRtspStream && !isPornhubCdn && !isChaturbateCdn && !hasExplicitCookie) {
             val jarCookies = com.example.network.NetworkClient.getCookieHeader(url)
             if (!jarCookies.isNullOrBlank()) {
                 customHeaders["Cookie"] = jarCookies
@@ -216,7 +217,9 @@ object PlayerFactory {
             resolvedFormatHint == "SS" ||
             resolvedFormatHint == "TS" ||
             resolvedFormatHint == "AUTO" ||
+            isChaturbateCdn ||
             url.contains("mmcdn.com", ignoreCase = true) ||
+            url.contains("highwebmedia.com", ignoreCase = true) ||
             url.contains("llhls.m3u8", ignoreCase = true) ||
             url.contains("real-debrid.com", ignoreCase = true) ||
             url.contains("rdeb.io", ignoreCase = true) ||
@@ -261,8 +264,10 @@ object PlayerFactory {
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
         val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(url))
 
-        if (url.contains("llhls.m3u8", ignoreCase = true) ||
+        if (isChaturbateCdn ||
+            url.contains("llhls.m3u8", ignoreCase = true) ||
             url.contains("mmcdn.com", ignoreCase = true) ||
+            url.contains("highwebmedia.com", ignoreCase = true) ||
             url.contains("cb_live_", ignoreCase = true)
         ) {
             mediaItemBuilder.setLiveConfiguration(

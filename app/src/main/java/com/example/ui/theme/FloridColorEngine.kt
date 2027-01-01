@@ -377,13 +377,14 @@ object FloridColorEngine {
     private fun huePrimaryDarkSat(rawHue: Float, seedSat: Float): Float {
         val h = ((rawHue % 360f) + 360f) % 360f
         val cap = when {
-            h < 25f -> 0.96f        // Soft coral-red (#FFB5AC)
-            h < 50f -> 0.92f        // Soft peach-amber
-            h < 155f -> 0.62f       // Soft mint-emerald
-            h < 195f -> 0.64f       // Soft aqua-teal
-            h < 260f -> 0.88f       // Soft periwinkle-blue
-            h < 318f -> 0.64f       // Soft lavender-purple (#E8B5EE)
-            else -> 0.96f           // Soft blossom-pink (#FFB0C3)
+            h < 25f -> 0.96f        // Soft scarlet-red
+            h < 58f -> 0.92f        // Crisp warm orange / golden yellow (avoids washed-out beige)
+            h < 115f -> 0.78f       // Fresh lime / chartreuse (avoids muddy sage)
+            h < 165f -> 0.68f       // Soft mint-emerald
+            h < 200f -> 0.72f       // Soft aqua-cyan
+            h < 255f -> 0.88f       // Soft azure-blue
+            h < 310f -> 0.72f       // Soft violet-amethyst
+            else -> 0.94f           // Soft magenta-blossom
         }
         return min(seedSat, cap).coerceIn(0f, 1f)
     }
@@ -391,13 +392,14 @@ object FloridColorEngine {
     private fun hueContainerSatFactor(rawHue: Float): Float {
         val h = ((rawHue % 360f) + 360f) % 360f
         return when {
-            h < 25f -> 1.04f        // Red badge (#72342F)
-            h < 50f -> 0.92f
-            h < 155f -> 0.88f
-            h < 195f -> 0.90f
-            h < 260f -> 0.96f
-            h < 318f -> 0.80f       // Purple badge (#5F3769)
-            else -> 0.98f           // Pink badge (#713243)
+            h < 25f -> 1.04f        // Red badge
+            h < 58f -> 0.94f        // Orange / Yellow badge
+            h < 115f -> 0.86f       // Lime / Chartreuse badge
+            h < 165f -> 0.88f       // Emerald badge
+            h < 200f -> 0.90f       // Aqua badge
+            h < 255f -> 0.96f       // Azure badge
+            h < 310f -> 0.82f       // Violet badge
+            else -> 0.98f           // Magenta badge
         }
     }
 
@@ -446,8 +448,8 @@ object FloridColorEngine {
                 100 to tintedColor(seedHsl.h, cardSat * 1.35f, 0.930f),     // Buttons / fields (content2)
                 200 to tintedColor(seedHsl.h, cardSat * 1.05f, 0.875f),     // Dividers / content3
                 300 to tintedColor(seedHsl.h, cardSat * 0.85f, 0.805f),     // Strong surface / content4
-                400 to tintedColor(seedHsl.h, cardSat * 0.50f, 0.555f),     // Chevron / muted icons
-                500 to tintedColor(seedHsl.h, (0.09f * seedChrominance * scale).coerceIn(0f, 0.15f), 0.405f), // Secondary text
+                400 to tintedColor(seedHsl.h, cardSat * 0.50f, 0.460f),     // Chevron / muted icons (WCAG legible on light cards)
+                500 to tintedColor(seedHsl.h, (0.09f * seedChrominance * scale).coerceIn(0f, 0.15f), 0.385f), // Secondary text
                 600 to tintedColor(seedHsl.h, cardSat * 0.42f, 0.305f),
                 700 to tintedColor(seedHsl.h, cardSat * 0.36f, 0.215f),
                 800 to tintedColor(seedHsl.h, cardSat * 0.32f, 0.145f),
@@ -514,7 +516,15 @@ object FloridColorEngine {
                 l = if (seedHsl.l < 0.82f) 0.82f else seedHsl.l.coerceAtMost(0.86f)
             ).toColor()
         } else {
-            val lightL = seedHsl.l.coerceIn(0.32f, 0.46f)
+            val h = ((seedHsl.h % 360f) + 360f) % 360f
+            // Yellow/lime/cyan hues have much higher perceptual luminance in HSL,
+            // so clamp lightness slightly deeper in light mode for crisp button & icon contrast.
+            val lightL = when {
+                h in 38f..68f -> seedHsl.l.coerceIn(0.28f, 0.33f)    // Rich readable gold
+                h in 68f..120f -> seedHsl.l.coerceIn(0.28f, 0.33f)   // Rich readable lime-green
+                h in 120f..198f -> seedHsl.l.coerceIn(0.28f, 0.34f)  // Deep readable emerald / aqua
+                else -> seedHsl.l.coerceIn(0.32f, 0.44f)
+            }
             seedHsl.copy(l = lightL).toColor()
         }
 
@@ -530,7 +540,7 @@ object FloridColorEngine {
             FloridHsl(
                 h = seedHsl.h,
                 s = (seedHsl.s * 0.42f).coerceIn(0f, 0.45f),
-                l = 0.44f
+                l = 0.42f
             ).toColor()
         }
 
@@ -538,15 +548,15 @@ object FloridColorEngine {
             if (isDark) Color(0xFFA1A1AA) else Color(0xFF52525B)
         } else if (isDark) {
             FloridHsl(
-                h = (seedHsl.h + 60f) % 360f,
-                s = (seedHsl.s * 0.72f).coerceIn(0f, 0.75f),
+                h = (seedHsl.h + 48f) % 360f,
+                s = (seedHsl.s * 0.70f).coerceIn(0f, 0.74f),
                 l = 0.80f
             ).toColor()
         } else {
             FloridHsl(
-                h = (seedHsl.h + 60f) % 360f,
-                s = (seedHsl.s * 0.72f).coerceIn(0f, 0.75f),
-                l = 0.42f
+                h = (seedHsl.h + 48f) % 360f,
+                s = (seedHsl.s * 0.70f).coerceIn(0f, 0.74f),
+                l = 0.36f
             ).toColor()
         }
 

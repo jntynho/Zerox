@@ -1236,7 +1236,7 @@ internal fun OnlyhavenSettingsTopBar(
                             if (onOpenChaturbate != null) {
                                 SettingsCircleIconButton(
                                     icon = appIcon(AppIconRole.RADAR_WAVES),
-                                    contentDescription = "Chaturbate",
+                                    contentDescription = stringResource(R.string.nav_chaturbate),
                                     onClick = onOpenChaturbate,
                                     colors = colors,
                                     modifier = Modifier.testTag("onlyhaven_chaturbate_button")

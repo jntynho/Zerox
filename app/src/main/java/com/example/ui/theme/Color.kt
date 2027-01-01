@@ -71,12 +71,12 @@ open class GoonyThemePalette(
 
     companion object {
         private val DefaultDarkTokens: FloridColors = FloridColorEngine.fromSeed(
-            seedColor = Color(0xFFF33333),
+            seedColor = Color(0xFFFFFFFF),
             isDark = true,
             tintStrength = SurfaceTintStrength.DEFAULT
         )
         private val DefaultLightTokens: FloridColors = FloridColorEngine.fromSeed(
-            seedColor = Color(0xFFF33333),
+            seedColor = Color(0xFFFFFFFF),
             isDark = false,
             tintStrength = SurfaceTintStrength.DEFAULT
         )

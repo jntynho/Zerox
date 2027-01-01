@@ -27,21 +27,42 @@ enum class ProviderCatalogType(
         idPrefix = XhamsterCatalogScraper.CUSTOM_CATALOGUE_ID_PREFIX
     );
 
-    fun matchesCatalogId(catalogId: String): Boolean = catalogId.startsWith(idPrefix)
+    fun matchesCatalogId(catalogId: String): Boolean =
+        catalogId.startsWith(idPrefix, ignoreCase = true)
 }
 
 object ProviderCatalogueGrouping {
     const val GROUP_CATALOG_ID_PORNHUB = "GROUP_PORNHUB"
     const val GROUP_CATALOG_ID_XHAMSTER = "GROUP_XHAMSTER"
 
-    private val ISO_DATE_FORMATS = arrayOf(
-        "yyyy-MM-dd'T'HH:mm:ss'Z'",
-        "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+    private val ISO_DATE_PATTERNS = arrayOf(
+        "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
         "yyyy-MM-dd'T'HH:mm:ssXXX",
+        "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss'Z'",
         "yyyy-MM-dd HH:mm:ss",
         "yyyy-MM-dd",
         "yyyy/MM/dd"
     )
+
+    private val threadLocalDateFormats: ThreadLocal<Array<SimpleDateFormat>> =
+        object : ThreadLocal<Array<SimpleDateFormat>>() {
+            override fun initialValue(): Array<SimpleDateFormat> {
+                val utc = TimeZone.getTimeZone("UTC")
+                return Array(ISO_DATE_PATTERNS.size) { index ->
+                    SimpleDateFormat(ISO_DATE_PATTERNS[index], Locale.US).apply {
+                        isLenient = false
+                        timeZone = utc
+                    }
+                }
+            }
+        }
+
+    fun isGroupCatalogId(catalogId: String): Boolean {
+        val clean = catalogId.trim()
+        return clean.equals(GROUP_CATALOG_ID_PORNHUB, ignoreCase = true) ||
+            clean.equals(GROUP_CATALOG_ID_XHAMSTER, ignoreCase = true)
+    }
 
     fun isGrouped(settings: SettingsEntity, provider: ProviderCatalogType): Boolean = when (provider) {
         ProviderCatalogType.PORNHUB -> settings.groupPornhubCatalogs
@@ -49,12 +70,52 @@ object ProviderCatalogueGrouping {
     }
 
     /**
+     * Filters out deleted and disabled member IDs (case-insensitively) and orders the remaining
+     * member IDs to match [catalogOrder], preserving base order for unranked items.
+     */
+    fun resolveOrderedActiveMemberIds(
+        memberIds: List<String>,
+        catalogOrder: List<String>,
+        disabledCatalogIds: Collection<String>,
+        deletedCatalogIds: Collection<String>
+    ): List<String> {
+        if (memberIds.isEmpty()) return emptyList()
+        val disabledLower = disabledCatalogIds.mapTo(HashSet(disabledCatalogIds.size)) {
+            it.trim().lowercase(Locale.US)
+        }
+        val deletedLower = deletedCatalogIds.mapTo(HashSet(deletedCatalogIds.size)) {
+            it.trim().lowercase(Locale.US)
+        }
+        val activeIds = memberIds.filter { id ->
+            val key = id.trim().lowercase(Locale.US)
+            key.isNotEmpty() && key !in disabledLower && key !in deletedLower
+        }
+        if (activeIds.size <= 1 || catalogOrder.isEmpty()) return activeIds
+
+        val baseIndexMap = HashMap<String, Int>(activeIds.size * 2)
+        activeIds.forEachIndexed { idx, id -> baseIndexMap[id] = idx }
+        val orderMap = HashMap<String, Int>(catalogOrder.size * 2)
+        catalogOrder.forEachIndexed { idx, id ->
+            val key = id.trim().lowercase(Locale.US)
+            if (key.isNotEmpty() && !orderMap.containsKey(key)) {
+                orderMap[key] = idx
+            }
+        }
+        return activeIds.sortedWith(
+            compareBy(
+                { orderMap[it.trim().lowercase(Locale.US)] ?: (1000 + (baseIndexMap[it] ?: 0)) },
+                { baseIndexMap[it] ?: 0 }
+            )
+        )
+    }
+
+    /**
      * Merges latest scenes from all active actor catalogues belonging to a provider
      * in a stable, deduplicated order:
-     * 1. Scenes with parseable timestamps are sorted newest-first across all actors.
-     * 2. Scenes without timestamps (common on scraped PH/XH feeds that are already newest-first
-     *    per actor) are interleaved round-robin across actors so every actor's latest video
-     *    surfaces cleanly at the front of the grouped Home carousel.
+     * 1. When every non-empty actor catalogue provides parseable timestamps, scenes are sorted
+     *    newest-first across all actors (with undated scenes placed after in round-robin order).
+     * 2. When timestamps are absent or only present on a subset of actors, scenes are interleaved
+     *    round-robin across actors so one dated actor never monopolizes the front of the carousel.
      */
     fun mergeLatestScenes(
         orderedCatalogIds: List<String>,
@@ -77,14 +138,15 @@ object ProviderCatalogueGrouping {
         )
 
         val deduped = LinkedHashMap<String, IndexedScene>()
-        var anyTimestamp = false
+        var catalogsWithTimestamps = 0
 
-        perCatalogLists.forEachIndexed { catalogRank, (_, scenes) ->
+        perCatalogLists.forEachIndexed { catalogRank, (catalogId, scenes) ->
+            var thisCatalogHasTimestamp = false
             scenes.forEachIndexed { itemRank, scene ->
-                val key = sceneDedupKey(scene)
+                val key = sceneDedupKey(catalogId, scene)
                 if (key.isEmpty() || deduped.containsKey(key)) return@forEachIndexed
                 val ts = parseSceneDateEpochMs(scene.date)
-                if (ts != null) anyTimestamp = true
+                if (ts != null) thisCatalogHasTimestamp = true
                 deduped[key] = IndexedScene(
                     scene = scene,
                     catalogRank = catalogRank,
@@ -92,9 +154,11 @@ object ProviderCatalogueGrouping {
                     parsedEpochMs = ts
                 )
             }
+            if (thisCatalogHasTimestamp) catalogsWithTimestamps++
         }
 
-        val ordered = if (anyTimestamp) {
+        val useTimestampSort = catalogsWithTimestamps == perCatalogLists.size
+        val ordered = if (useTimestampSort) {
             deduped.values.sortedWith(
                 compareByDescending<IndexedScene> { it.parsedEpochMs != null }
                     .thenByDescending { it.parsedEpochMs ?: Long.MIN_VALUE }
@@ -116,26 +180,23 @@ object ProviderCatalogueGrouping {
             .map { it.scene }
     }
 
-    private fun sceneDedupKey(scene: StashScene): String {
+    private fun sceneDedupKey(catalogId: String, scene: StashScene): String {
         val id = scene.id.trim().lowercase(Locale.US)
         if (id.isNotEmpty()) return "id:$id"
         val url = scene.sceneUrls.firstOrNull()?.url.orEmpty().trim().lowercase(Locale.US)
         if (url.isNotEmpty()) return "url:$url"
         val title = scene.title.trim().lowercase(Locale.US)
-        return if (title.isNotEmpty()) "title:$title" else ""
+        if (title.isEmpty()) return ""
+        return "title:${catalogId.trim().lowercase(Locale.US)}:$title"
     }
 
     private fun parseSceneDateEpochMs(raw: String?): Long? {
         val clean = raw?.trim().orEmpty()
         if (clean.length < 8) return null
-        val candidate = clean.take(25)
-        for (pattern in ISO_DATE_FORMATS) {
-            val parsed = runCatching {
-                SimpleDateFormat(pattern, Locale.US).apply {
-                    isLenient = false
-                    timeZone = TimeZone.getTimeZone("UTC")
-                }.parse(candidate)?.time
-            }.getOrNull()
+        val candidate = clean.take(35)
+        val formats = threadLocalDateFormats.get() ?: return null
+        for (format in formats) {
+            val parsed = runCatching { format.parse(candidate)?.time }.getOrNull()
             if (parsed != null && parsed > 0L) return parsed
         }
         return null

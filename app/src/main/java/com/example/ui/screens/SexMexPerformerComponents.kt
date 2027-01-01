@@ -26,6 +26,7 @@ import com.example.ui.components.SettingsBottomSheetOptionRow
 import com.example.ui.components.SettingsDivider
 import com.example.ui.components.SettingsModalBottomSheet
 import com.example.ui.components.rememberSettingsColors
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 
 internal enum class SexMexPerformerSortMode(val displayName: String) {
@@ -57,8 +58,11 @@ internal fun SexMexPerformerSortFilterSheet(
                 Box(
                     modifier = Modifier
                         .height(36.dp)
-                        .clip(CircleShape)
-                        .background(settingsColors.buttonContainer)
+                        .liquidGlassButtonSurface(
+                            isDark = !settingsColors.isLight,
+                            fallbackColor = settingsColors.buttonContainer,
+                            shape = CircleShape
+                        )
                         .clickable(onClick = onReset)
                         .padding(horizontal = 14.dp)
                         .testTag("sexmex_performer_reset_filters_button"),

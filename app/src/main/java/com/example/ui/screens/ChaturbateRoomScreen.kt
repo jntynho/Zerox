@@ -15,13 +15,13 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -74,6 +74,7 @@ import com.example.ui.components.SettingsCircleIconButton
 import com.example.ui.components.SettingsTokens
 import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.rememberSharedShimmerPhaseProvider
+import com.example.ui.theme.LocalFloridColors
 import com.example.ui.theme.LocalGoonyPalette
 import com.example.ui.theme.appHeaderBackground
 import com.example.ui.theme.appInnerSurfaceBackground
@@ -84,7 +85,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.Locale
 
-private val RoomLiveRed = Color(0xFFFF3B5C)
 private const val MORE_ROOMS_COVER_REFRESH_MS = 12_000L
 
 /**
@@ -107,10 +107,12 @@ fun ChaturbateRoomScreen(
     val context = LocalContext.current
     val density = LocalDensity.current
     val palette = LocalGoonyPalette.current
+    val florid = LocalFloridColors.current
     val settingsColors = rememberSettingsColors()
     val statusBarTopPadding = with(density) {
         WindowInsets.statusBars.getTop(this).toDp()
     }
+    val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val creatorTitleSlotHeight = remember(density) { maxOf(21.dp, with(density) { 21.sp.toDp() }) }
     val creatorMetaSlotHeight = remember(density) { maxOf(16.dp, with(density) { 16.sp.toDp() }) }
     val moreRoomsHeaderSlotHeight = remember(density) { maxOf(24.dp, with(density) { 24.sp.toDp() }) }
@@ -131,6 +133,7 @@ fun ChaturbateRoomScreen(
     }
 
     var reloadNonce by remember { mutableIntStateOf(0) }
+    var streamReloadNonce by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var details by remember { mutableStateOf<ChaturbateRoomDetails?>(null) }
@@ -139,6 +142,8 @@ fun ChaturbateRoomScreen(
     var showEditProfileSheet by remember { mutableStateOf(false) }
 
     var moreRooms by remember { mutableStateOf<List<ChaturbateRoom>>(emptyList()) }
+    var moreRoomsError by remember { mutableStateOf(false) }
+    var moreRoomsReloadNonce by remember { mutableIntStateOf(0) }
     var isLoadingMoreRooms by remember { mutableStateOf(true) }
     var coverRefreshTick by remember { mutableLongStateOf(System.currentTimeMillis() / MORE_ROOMS_COVER_REFRESH_MS) }
 
@@ -147,8 +152,9 @@ fun ChaturbateRoomScreen(
     val (shimmerBase, shimmerHighlight) = rememberHomeShimmerColors()
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
-    // Periodically refresh live covers for More Rooms
-    LaunchedEffect(Unit) {
+    // Periodically refresh live covers for More Rooms only when visible
+    LaunchedEffect(moreRooms.isNotEmpty()) {
+        if (moreRooms.isEmpty()) return@LaunchedEffect
         while (isActive) {
             delay(MORE_ROOMS_COVER_REFRESH_MS)
             coverRefreshTick++
@@ -156,12 +162,12 @@ fun ChaturbateRoomScreen(
     }
 
     // Load room details and ALL HLS qualities
-    LaunchedEffect(room.username, reloadNonce) {
-        isLoading = true
-        loadError = null
-        if (details?.room?.username?.equals(room.username, ignoreCase = true) != true) {
+    LaunchedEffect(room.username, reloadNonce, streamReloadNonce) {
+        if (loadError != null || details?.room?.username?.equals(room.username, ignoreCase = true) != true) {
             details = null
         }
+        isLoading = true
+        loadError = null
         val result = ChaturbateClient.fetchRoomDetails(room)
         result.fold(
             onSuccess = { loaded ->
@@ -176,22 +182,32 @@ fun ChaturbateRoomScreen(
     }
 
     // Load More Rooms (Women only, excluding current room)
-    LaunchedEffect(room.username, reloadNonce) {
+    LaunchedEffect(room.username, reloadNonce, moreRoomsReloadNonce) {
         isLoadingMoreRooms = true
-        val res = ChaturbateClient.fetchFemaleRooms(offset = 0, limit = 24)
-        res.onSuccess { page ->
-            val currentKey = room.username.lowercase(Locale.US)
-            moreRooms = page.rooms.filter {
-                it.gender.equals("f", ignoreCase = true) &&
-                    !it.username.equals(currentKey, ignoreCase = true)
-            }.take(16)
+        moreRoomsError = false
+        val currentKey = room.username.lowercase(Locale.US)
+        if (moreRooms.any { it.username.equals(currentKey, ignoreCase = true) }) {
+            moreRooms = emptyList()
         }
+        val res = ChaturbateClient.fetchFemaleRooms(offset = 0, limit = 24)
+        res.fold(
+            onSuccess = { page ->
+                moreRooms = page.rooms.filter {
+                    it.gender.equals("f", ignoreCase = true) &&
+                        !it.username.equals(currentKey, ignoreCase = true)
+                }.take(16)
+                moreRoomsError = false
+            },
+            onFailure = {
+                moreRoomsError = true
+            }
+        )
         isLoadingMoreRooms = false
     }
 
     val currentDetails = details
     val activeRoom = currentDetails?.room ?: room
-    val showRoomSkeleton = isLoading && currentDetails == null
+    val showRoomSkeleton = isLoading && (currentDetails == null || loadError != null || !currentDetails.isOnline)
     val resolvedDisplayName = followedCreator?.displayName?.takeIf { it.isNotBlank() }
         ?: activeRoom.displayName
     val resolvedAvatarUrl = followedCreator?.customProfileUrl.orEmpty()
@@ -218,6 +234,7 @@ fun ChaturbateRoomScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = appScaffoldContainerColor(settingsColors.background),
             topBar = {
                 Row(
@@ -232,7 +249,7 @@ fun ChaturbateRoomScreen(
                 ) {
                     SettingsCircleIconButton(
                         icon = appIcon(AppIconRole.BACK),
-                        contentDescription = stringResource(R.string.kanime_ep_back),
+                        contentDescription = stringResource(R.string.chaturbate_back_cd),
                         onClick = onBack,
                         colors = settingsColors,
                         modifier = Modifier.testTag("chaturbate_room_back")
@@ -257,8 +274,7 @@ fun ChaturbateRoomScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .appInnerSurfaceBackground(settingsColors.background)
-                    .padding(padding)
-                    .windowInsetsPadding(WindowInsets.navigationBars),
+                    .padding(padding),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // 1. Default full-bleed 16:9 Video Player (YouTube style: 0dp side margin, 0dp corner radius, NO stage card)
@@ -303,14 +319,14 @@ fun ChaturbateRoomScreen(
                                     textAlign = TextAlign.Center
                                 )
                                 Button(
-                                    onClick = { reloadNonce++ },
+                                    onClick = { streamReloadNonce++ },
                                     shape = CircleShape,
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = Color.White.copy(alpha = 0.16f),
                                         contentColor = Color.White
                                     )
                                 ) {
-                                    Text(stringResource(R.string.sync_retry_button))
+                                    Text(stringResource(R.string.chaturbate_retry_label))
                                 }
                             }
                         }
@@ -342,14 +358,14 @@ fun ChaturbateRoomScreen(
                                         color = Color.White.copy(alpha = 0.78f)
                                     )
                                     Button(
-                                        onClick = { reloadNonce++ },
+                                        onClick = { streamReloadNonce++ },
                                         shape = CircleShape,
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = Color.White.copy(alpha = 0.18f),
                                             contentColor = Color.White
                                         )
                                     ) {
-                                        Text(stringResource(R.string.sync_retry_button))
+                                        Text(stringResource(R.string.chaturbate_retry_label))
                                     }
                                 }
                             }
@@ -363,6 +379,7 @@ fun ChaturbateRoomScreen(
                                 showAllQualities = true,
                                 onClose = { playerVisible = false },
                                 onFullscreen = { isFullscreen = true },
+                                onRefreshStream = { streamReloadNonce++ },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -389,7 +406,7 @@ fun ChaturbateRoomScreen(
                                 ) {
                                     Icon(
                                         imageVector = appIcon(AppIconRole.PLAY, isActive = true),
-                                        contentDescription = "Resume stream",
+                                        contentDescription = stringResource(R.string.chaturbate_resume_stream_cd),
                                         tint = Color.White,
                                         modifier = Modifier.size(26.dp)
                                     )
@@ -415,14 +432,14 @@ fun ChaturbateRoomScreen(
                                     textAlign = TextAlign.Center
                                 )
                                 Button(
-                                    onClick = { reloadNonce++ },
+                                    onClick = { streamReloadNonce++ },
                                     shape = CircleShape,
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = Color.White.copy(alpha = 0.16f),
                                         contentColor = Color.White
                                     )
                                 ) {
-                                    Text(stringResource(R.string.sync_retry_button))
+                                    Text(stringResource(R.string.chaturbate_retry_label))
                                 }
                             }
                         }
@@ -440,7 +457,7 @@ fun ChaturbateRoomScreen(
                         start = 14.dp,
                         end = 14.dp,
                         top = 8.dp,
-                        bottom = 36.dp
+                        bottom = navBarBottomPadding + 24.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -572,7 +589,10 @@ fun ChaturbateRoomScreen(
                                                 contentAlignment = Alignment.CenterStart
                                             ) {
                                                 Text(
-                                                    text = "${formatViewerCount(resolvedViewerCount)} watching",
+                                                    text = stringResource(
+                                                        R.string.chaturbate_watching_format,
+                                                        formatViewerCount(resolvedViewerCount)
+                                                    ),
                                                     style = MaterialTheme.typography.labelSmall.copy(
                                                         fontWeight = FontWeight.Medium,
                                                         fontSize = 11.5.sp,
@@ -586,34 +606,38 @@ fun ChaturbateRoomScreen(
                                     }
                                 }
 
+                                val followActiveBg = florid.danger.base
+                                val followActiveFg = florid.danger.onBase
                                 Box(
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .pressSpring(followInteraction, pressedScale = 0.92f)
-                                        .height(36.dp)
                                         .clip(CircleShape)
-                                        .background(
-                                            if (isFollowed) RoomLiveRed else settingsColors.primaryButtonBg
-                                        )
                                         .clickable(
                                             interactionSource = followInteraction,
-                                            indication = androidx.compose.material3.ripple(),
+                                            indication = androidx.compose.material3.ripple(bounded = false, radius = 28.dp),
                                             role = Role.Button
                                         ) {
                                             ChaturbateFollowStore.toggleFollow(context, activeRoom)
                                         }
-                                        .padding(horizontal = 15.dp)
                                         .testTag("chaturbate_room_follow_button"),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Row(
+                                        modifier = Modifier
+                                            .height(36.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isFollowed) followActiveBg else settingsColors.primaryButtonBg
+                                            )
+                                            .padding(horizontal = 15.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Icon(
                                             imageVector = appIcon(AppIconRole.HEART, isActive = isFollowed),
                                             contentDescription = null,
-                                            tint = if (isFollowed) Color.White else settingsColors.primaryButtonText,
+                                            tint = if (isFollowed) followActiveFg else settingsColors.primaryButtonText,
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Text(
@@ -627,7 +651,7 @@ fun ChaturbateRoomScreen(
                                                 fontSize = 13.sp,
                                                 lineHeight = 18.sp
                                             ),
-                                            color = if (isFollowed) Color.White else settingsColors.primaryButtonText,
+                                            color = if (isFollowed) followActiveFg else settingsColors.primaryButtonText,
                                             maxLines = 1
                                         )
                                     }
@@ -636,8 +660,8 @@ fun ChaturbateRoomScreen(
                         }
                     }
 
-                    // 3. More Rooms section (default Studio.kt-style cards with exact skeletons & continuous cover refresh)
-                    if (isLoadingMoreRooms || moreRoomPairs.isNotEmpty()) {
+                    // 3. More Rooms section (default Studio.kt-style cards with exact skeletons & error retry)
+                    if (isLoadingMoreRooms || moreRoomPairs.isNotEmpty() || moreRoomsError) {
                         item(key = "more_rooms_header") {
                             Box(
                                 modifier = Modifier
@@ -711,14 +735,15 @@ fun ChaturbateRoomScreen(
                                     val otherCustomName = followedMap[otherRoom.username.lowercase(Locale.US)]
                                         ?.displayName
                                         ?.takeIf { it.isNotBlank() }
+                                    val resolvedOtherRoom = if (otherCustomName != null) {
+                                        otherRoom.copy(displayName = otherCustomName)
+                                    } else {
+                                        otherRoom
+                                    }
                                     StudioStyleChaturbateRoomCard(
-                                        room = if (otherCustomName != null) {
-                                            otherRoom.copy(displayName = otherCustomName)
-                                        } else {
-                                            otherRoom
-                                        },
+                                        room = resolvedOtherRoom,
                                         coverRefreshTick = coverRefreshTick,
-                                        onClick = { onOpenRoom(otherRoom) },
+                                        onClick = { onOpenRoom(resolvedOtherRoom) },
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -726,6 +751,15 @@ fun ChaturbateRoomScreen(
                                     Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
+                        }
+                    } else if (moreRoomsError) {
+                        item(key = "more_rooms_error") {
+                            ChaturbateInlineErrorBanner(
+                                message = stringResource(R.string.chaturbate_more_rooms_error),
+                                actionLabel = stringResource(R.string.chaturbate_retry_label),
+                                onAction = { moreRoomsReloadNonce++ },
+                                colors = settingsColors
+                            )
                         }
                     }
                 }
@@ -744,6 +778,7 @@ fun ChaturbateRoomScreen(
             EditFollowedCreatorSheet(
                 creator = editableCreator,
                 colors = settingsColors,
+                isAlreadyFollowed = isFollowed,
                 onDismiss = { showEditProfileSheet = false },
                 onSave = { newName, newProfileUrl ->
                     ChaturbateFollowStore.updateProfileOrFollow(
@@ -765,7 +800,8 @@ fun ChaturbateRoomScreen(
                 defaultHeaders = currentDetails?.headers.orEmpty(),
                 exoPlayer = sharedPlayer,
                 showAllQualities = true,
-                onClose = { isFullscreen = false }
+                onClose = { isFullscreen = false },
+                onRefreshStream = { streamReloadNonce++ }
             )
         }
     }

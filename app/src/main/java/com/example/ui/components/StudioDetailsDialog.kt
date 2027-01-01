@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.entity.StudioEntity
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalBetaTestPrivacy
 import com.example.ui.theme.icons.AppIconRole
@@ -323,8 +324,11 @@ fun StudioDetailsDialog(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(settingsColors.buttonContainer)
+                                        .liquidGlassButtonSurface(
+                                            isDark = !settingsColors.isLight,
+                                            fallbackColor = settingsColors.buttonContainer,
+                                            shape = CircleShape
+                                        )
                                 ) {
                                     Icon(
                                         imageVector = appIcon(AppIconRole.BACK),
@@ -355,10 +359,11 @@ fun StudioDetailsDialog(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .height(36.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (!isCustomBgEnabled) accent.copy(alpha = 0.16f)
-                                            else settingsColors.buttonContainer
+                                        .liquidGlassButtonSurface(
+                                            isDark = !settingsColors.isLight,
+                                            fallbackColor = if (!isCustomBgEnabled) accent.copy(alpha = 0.16f) else settingsColors.buttonContainer,
+                                            shape = CircleShape,
+                                            enabled = isCustomBgEnabled
                                         )
                                         .padding(horizontal = 14.dp)
                                 ) {

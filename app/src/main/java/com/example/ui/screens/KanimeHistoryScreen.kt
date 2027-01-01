@@ -89,6 +89,7 @@ import com.example.ui.components.SettingsTokens
 import com.example.ui.components.rememberRestorableLazyListState
 import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.scrollToTopAndReset
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.appScaffoldContainerColor
 import com.example.ui.theme.appScreenBackground
@@ -529,8 +530,11 @@ fun KanimeHistoryScreen(
                             modifier = Modifier
                                 .pressSpring(resetInteraction, 0.94f)
                                 .height(KANIME_CHIP_VISUAL_HEIGHT)
-                                .clip(CircleShape)
-                                .background(settingsColors.buttonContainer)
+                                .liquidGlassButtonSurface(
+                                    isDark = !settingsColors.isLight,
+                                    fallbackColor = settingsColors.buttonContainer,
+                                    shape = CircleShape
+                                )
                                 .indication(resetInteraction, LocalIndication.current)
                                 .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center

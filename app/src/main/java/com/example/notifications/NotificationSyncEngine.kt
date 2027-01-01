@@ -109,8 +109,8 @@ object NotificationSyncEngine {
     private fun sourceMutexFor(sourceKey: String): Mutex =
         sourceMutexes.computeIfAbsent(sourceKey) { Mutex() }
 
-    private fun shouldRedactLockScreen(settings: SettingsEntity): Boolean =
-        settings.betaTestPrivacy || settings.isPasscodeEnabled
+    internal fun shouldRedactLockScreen(settings: SettingsEntity): Boolean =
+        settings.blurCovers || settings.betaTestPrivacy || settings.isPasscodeEnabled
 
     @Volatile
     private var lastCompletedFullSyncMs: Long = 0L
@@ -126,6 +126,43 @@ object NotificationSyncEngine {
     private const val MISSING_AVATAR_TTL_MS = 24L * 60L * 60L * 1000L
     private const val MAX_MISSING_AVATAR_ENTRIES = 300
 
+    private val missingAvatarCacheLock = Any()
+    private var missingAvatarCache: LinkedHashMap<String, Long>? = null
+
+    private fun getOrLoadMissingAvatarCacheLocked(context: Context): LinkedHashMap<String, Long> {
+        missingAvatarCache?.let { return it }
+        val loaded = LinkedHashMap<String, Long>()
+        runCatching {
+            val prefs = context.applicationContext.getSharedPreferences(DEDUP_PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_MISSING_STASH_AVATARS_JSON, null)
+            if (!raw.isNullOrBlank()) {
+                val obj = JSONObject(raw)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val ts = obj.optLong(k, 0L)
+                    if (ts > 0L) loaded[k] = ts
+                }
+            }
+        }
+        missingAvatarCache = loaded
+        return loaded
+    }
+
+    private fun persistMissingAvatarCacheLocked(context: Context, cache: LinkedHashMap<String, Long>) {
+        runCatching {
+            val obj = JSONObject()
+            for ((k, ts) in cache) {
+                obj.put(k, ts)
+            }
+            context.applicationContext
+                .getSharedPreferences(DEDUP_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_MISSING_STASH_AVATARS_JSON, obj.toString())
+                .apply()
+        }
+    }
+
     internal fun shouldSkipStashAvatarLookup(
         context: Context,
         performerName: String,
@@ -137,13 +174,16 @@ object NotificationSyncEngine {
             .lowercase(Locale.US)
         if (clean.isBlank()) return true
         val cacheKey = "${if (isJavStash) "J" else "M"}:$clean"
-        return runCatching {
-            val prefs = context.applicationContext.getSharedPreferences(DEDUP_PREFS_NAME, Context.MODE_PRIVATE)
-            val raw = prefs.getString(KEY_MISSING_STASH_AVATARS_JSON, null) ?: return@runCatching false
-            val obj = JSONObject(raw)
-            val failedAt = obj.optLong(cacheKey, 0L)
-            failedAt > 0L && (nowMs - failedAt) < MISSING_AVATAR_TTL_MS
-        }.getOrDefault(false)
+        synchronized(missingAvatarCacheLock) {
+            val cache = getOrLoadMissingAvatarCacheLocked(context)
+            val failedAt = cache[cacheKey] ?: return false
+            if ((nowMs - failedAt) < MISSING_AVATAR_TTL_MS) {
+                return true
+            }
+            cache.remove(cacheKey)
+            persistMissingAvatarCacheLocked(context, cache)
+            return false
+        }
     }
 
     internal fun recordMissingStashAvatar(
@@ -157,27 +197,19 @@ object NotificationSyncEngine {
             .lowercase(Locale.US)
         if (clean.isBlank()) return
         val cacheKey = "${if (isJavStash) "J" else "M"}:$clean"
-        runCatching {
-            val prefs = context.applicationContext.getSharedPreferences(DEDUP_PREFS_NAME, Context.MODE_PRIVATE)
-            val existing = prefs.getString(KEY_MISSING_STASH_AVATARS_JSON, null)?.let {
-                runCatching { JSONObject(it) }.getOrNull()
-            } ?: JSONObject()
-            existing.put(cacheKey, nowMs)
-            // Prune expired / oldest entries
-            val entries = mutableListOf<Pair<String, Long>>()
-            val keys = existing.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                val ts = existing.optLong(k, 0L)
-                if (ts > 0L && (nowMs - ts) < MISSING_AVATAR_TTL_MS) {
-                    entries.add(k to ts)
-                }
+        synchronized(missingAvatarCacheLock) {
+            val cache = getOrLoadMissingAvatarCacheLocked(context)
+            cache[cacheKey] = nowMs
+            val fresh = cache.entries
+                .filter { (_, ts) -> ts > 0L && (nowMs - ts) < MISSING_AVATAR_TTL_MS }
+                .sortedByDescending { it.value }
+                .take(MAX_MISSING_AVATAR_ENTRIES)
+            val pruned = LinkedHashMap<String, Long>(fresh.size)
+            for ((k, ts) in fresh) {
+                pruned[k] = ts
             }
-            val pruned = JSONObject()
-            entries.sortedByDescending { it.second }.take(MAX_MISSING_AVATAR_ENTRIES).forEach { (k, ts) ->
-                pruned.put(k, ts)
-            }
-            prefs.edit().putString(KEY_MISSING_STASH_AVATARS_JSON, pruned.toString()).apply()
+            missingAvatarCache = pruned
+            persistMissingAvatarCacheLocked(context, pruned)
         }
     }
 
@@ -191,13 +223,10 @@ object NotificationSyncEngine {
             .lowercase(Locale.US)
         if (clean.isBlank()) return
         val cacheKey = "${if (isJavStash) "J" else "M"}:$clean"
-        runCatching {
-            val prefs = context.applicationContext.getSharedPreferences(DEDUP_PREFS_NAME, Context.MODE_PRIVATE)
-            val raw = prefs.getString(KEY_MISSING_STASH_AVATARS_JSON, null) ?: return@runCatching
-            val obj = JSONObject(raw)
-            if (obj.has(cacheKey)) {
-                obj.remove(cacheKey)
-                prefs.edit().putString(KEY_MISSING_STASH_AVATARS_JSON, obj.toString()).apply()
+        synchronized(missingAvatarCacheLock) {
+            val cache = getOrLoadMissingAvatarCacheLocked(context)
+            if (cache.remove(cacheKey) != null) {
+                persistMissingAvatarCacheLocked(context, cache)
             }
         }
     }
@@ -1833,7 +1862,10 @@ object NotificationSyncEngine {
         }
 
         val completedAt = System.currentTimeMillis()
-        val overallSuccess = !hasAnySources || failedSourceKeys.isEmpty()
+        val overallSuccess = !hasAnySources || anyStepSucceeded
+        if (failedSourceKeys.isNotEmpty()) {
+            Log.w(TAG, "Partial notification sync failures (${failedSourceKeys.size}): ${failedSourceKeys.take(10)}")
+        }
         if (overallSuccess) {
             lastCompletedFullSyncMs = completedAt
             NotificationSyncMetadata.clearPendingCatchUpFromDateKey(appContext)

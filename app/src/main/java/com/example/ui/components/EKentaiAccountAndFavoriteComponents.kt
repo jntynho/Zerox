@@ -58,6 +58,8 @@ import com.example.network.EKentaiFavoritePopupState
 import com.example.network.EKentaiGalleryItem
 import com.example.network.EKentaiScraper
 import com.example.ui.EKentaiAccountUiState
+import com.example.ui.components.glass.LocalLiquidGlassHeaderCircles
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.icons.AppIconRole
 import com.example.ui.theme.icons.appIcon
@@ -647,15 +649,22 @@ fun EKentaiAccountSectionCard(
                             )
 
                             if (hasError || uiState.requiresBrowserFallback) {
+                                val useGlassWeb = LocalLiquidGlassHeaderCircles.current
                                 Button(
                                     onClick = onOpenWebsiteFallback,
+                                    elevation = if (useGlassWeb) null else ButtonDefaults.buttonElevation(),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(48.dp)
+                                        .liquidGlassButtonSurface(
+                                            isDark = !colors.isLight,
+                                            fallbackColor = colors.buttonContainer,
+                                            shape = CircleShape
+                                        )
                                         .testTag("ekentai_account_open_website_button"),
                                     shape = CircleShape,
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = colors.buttonContainer,
+                                        containerColor = if (useGlassWeb) Color.Transparent else colors.buttonContainer,
                                         contentColor = colors.textPrimary
                                     )
                                 ) {
@@ -964,16 +973,23 @@ fun EKentaiFavoritePickerBottomSheet(
                         fontSize = 12.5.sp,
                         lineHeight = 17.sp
                     )
+                    val useGlassFavWeb = LocalLiquidGlassHeaderCircles.current
                     Button(
                         onClick = onOpenWebsiteFallback,
                         shape = CircleShape,
+                        elevation = if (useGlassFavWeb) null else ButtonDefaults.buttonElevation(),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.buttonContainer,
+                            containerColor = if (useGlassFavWeb) Color.Transparent else colors.buttonContainer,
                             contentColor = colors.textPrimary
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(44.dp)
+                            .liquidGlassButtonSurface(
+                                isDark = !colors.isLight,
+                                fallbackColor = colors.buttonContainer,
+                                shape = CircleShape
+                            )
                             .testTag("ekentai_favorite_open_website_button")
                     ) {
                         Text(

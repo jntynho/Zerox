@@ -69,6 +69,8 @@ import com.example.ui.components.SettingsDivider
 import com.example.ui.components.SettingsModalBottomSheet
 import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.scrollToTopAndReset
+import com.example.ui.components.glass.LocalLiquidGlassHeaderCircles
+import com.example.ui.components.glass.liquidGlassButtonSurface
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.appScaffoldContainerColor
 import com.example.ui.theme.appScreenBackground
@@ -1091,8 +1093,11 @@ fun SavedScreen(
                         Box(
                             modifier = Modifier
                                 .height(36.dp)
-                                .clip(CircleShape)
-                                .background(settingsColors.buttonContainer)
+                                .liquidGlassButtonSurface(
+                                    isDark = !settingsColors.isLight,
+                                    fallbackColor = settingsColors.buttonContainer,
+                                    shape = CircleShape
+                                )
                                 .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -1696,6 +1701,7 @@ fun SavedScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                val useGlassBack = LocalLiquidGlassHeaderCircles.current
                                 OutlinedButton(
                                     onClick = {
                                         externalStreamUrlError = null
@@ -1704,9 +1710,14 @@ fun SavedScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp)
+                                        .liquidGlassButtonSurface(
+                                            isDark = !settingsColors.isLight,
+                                            fallbackColor = Color.Transparent,
+                                            shape = CircleShape
+                                        )
                                         .testTag("saved_external_stream_back_button"),
                                     shape = CircleShape,
-                                    border = BorderStroke(1.dp, palette.border)
+                                    border = if (useGlassBack) null else BorderStroke(1.dp, palette.border)
                                 ) {
                                     Text(
                                         text = stringResource(R.string.saved_direct_play_back),

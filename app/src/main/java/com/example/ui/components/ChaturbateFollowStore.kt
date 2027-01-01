@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.content.Context
 import androidx.compose.runtime.Immutable
 import com.example.network.ChaturbateRoom
+import com.example.util.CloudBackupCodec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
@@ -30,7 +31,7 @@ data class ChaturbateFollowedCreator(
 
 /**
  * Zero-migration persistent follow store for Chaturbate Women creators.
- * Stores optional user-edited display names and custom profile avatar URLs.
+ * Stores optional user-edited display names and validated custom profile avatar URLs.
  * Never substitutes a live stream cover as a creator's profile avatar.
  */
 object ChaturbateFollowStore {
@@ -45,11 +46,17 @@ object ChaturbateFollowStore {
 
     private fun keyOf(username: String): String = username.trim().lowercase(Locale.US)
 
+    private fun sanitizeAvatarUrl(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        return CloudBackupCodec.sanitizeExternalUrl(trimmed).orEmpty()
+    }
+
     fun hydrate(context: Context) {
         if (hydrated) return
         synchronized(this) {
             if (hydrated) return
-            runCatching {
+            try {
                 val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 val raw = prefs.getString(KEY_CREATORS, null).orEmpty()
                 if (raw.isNotBlank()) {
@@ -61,7 +68,7 @@ object ChaturbateFollowStore {
                         map[keyOf(username)] = ChaturbateFollowedCreator(
                             username = username,
                             displayName = obj.optString("displayName").trim().ifBlank { username },
-                            customProfileUrl = obj.optString("customProfileUrl").trim(),
+                            customProfileUrl = sanitizeAvatarUrl(obj.optString("customProfileUrl")),
                             lastThumbUrl = obj.optString("lastThumbUrl").trim(),
                             lastSubject = obj.optString("lastSubject").trim(),
                             followedAtMs = obj.optLong("followedAtMs", System.currentTimeMillis())
@@ -69,14 +76,13 @@ object ChaturbateFollowStore {
                     }
                     _followed.value = map
                 }
+            } catch (_: Throwable) {
+                // Keep empty in-memory map on corrupted JSON instead of retrying forever.
+            } finally {
                 hydrated = true
             }
         }
     }
-
-    fun isFollowing(username: String): Boolean = _followed.value.containsKey(keyOf(username))
-
-    fun getCreator(username: String): ChaturbateFollowedCreator? = _followed.value[keyOf(username)]
 
     fun toggleFollow(context: Context, room: ChaturbateRoom): Boolean {
         hydrate(context)
@@ -101,6 +107,16 @@ object ChaturbateFollowStore {
         return nowFollowing
     }
 
+    fun unfollow(context: Context, username: String) {
+        hydrate(context)
+        val key = keyOf(username)
+        if (!_followed.value.containsKey(key)) return
+        val current = _followed.value.toMutableMap()
+        current.remove(key)
+        _followed.value = current
+        persist(context, current)
+    }
+
     fun updateProfile(
         context: Context,
         username: String,
@@ -112,7 +128,7 @@ object ChaturbateFollowStore {
         val existing = _followed.value[key] ?: return
         val updated = existing.copy(
             displayName = newDisplayName.trim().ifBlank { existing.username },
-            customProfileUrl = newProfileUrl.trim()
+            customProfileUrl = sanitizeAvatarUrl(newProfileUrl)
         )
         val current = _followed.value.toMutableMap()
         current[key] = updated
@@ -138,7 +154,7 @@ object ChaturbateFollowStore {
             followedAtMs = System.currentTimeMillis()
         )).copy(
             displayName = newDisplayName.trim().ifBlank { room.username },
-            customProfileUrl = newProfileUrl.trim()
+            customProfileUrl = sanitizeAvatarUrl(newProfileUrl)
         )
         val current = _followed.value.toMutableMap()
         current[key] = updated

@@ -194,46 +194,8 @@ fun SettingsCataloguesHub(
 }
 
 // -----------------------------------------------------------------------------
-// NOTIFICATIONS HUB & SUB-PAGES
+// NOTIFICATIONS PAGE
 // -----------------------------------------------------------------------------
-
-@Composable
-fun SettingsNotificationsHub(
-    hasPermission: Boolean,
-    monitoredActorsCount: Int,
-    monitoredStudiosCount: Int,
-    isBatteryOptimizationIgnored: Boolean,
-    onNavigateTo: (SettingsSection) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(SettingsTokens.GroupSpacing)
-    ) {
-        Column {
-            SettingsSectionHeader(text = "Alerts & Background Sync")
-            GroupedCard {
-                SettingsRow(
-                    title = "Alerts & Permissions",
-                    iconRole = AppIconRole.NOTIFICATION,
-                    trailing = { SettingsNavigationChevron() },
-                    onClick = { onNavigateTo(SettingsSection.NOTIFICATIONS_PERMISSIONS) },
-                    modifier = Modifier.testTag("settings_notifications_permissions_row")
-                )
-
-                SettingsDivider()
-
-                SettingsRow(
-                    title = "Background & Battery",
-                    iconRole = AppIconRole.SETTINGS_BATTERY,
-                    trailing = { SettingsNavigationChevron() },
-                    onClick = { onNavigateTo(SettingsSection.NOTIFICATIONS_BATTERY) },
-                    modifier = Modifier.testTag("settings_notifications_battery_row")
-                )
-            }
-        }
-    }
-}
 
 @Composable
 fun SettingsNotificationsUnifiedPage(
@@ -319,6 +281,15 @@ fun SettingsNotificationsPermissionsPage(
                     modifier = Modifier.testTag("settings_grant_notification_permission_button")
                 )
             }
+            Text(
+                text = allowSummaryText,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp
+                ),
+                color = settingsColors.textSecondary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
         }
 
         Column {

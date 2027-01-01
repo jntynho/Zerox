@@ -93,6 +93,7 @@ fun CoreMediaPlayer(
     onFullscreenWithMode: ((currentPositionMs: Long, startInLandscape: Boolean) -> Unit)? = null,
     onEnterPip: ((currentPositionMs: Long) -> Unit)? = null,
     onProgressUpdate: ((positionMs: Long, durationMs: Long, forcePersist: Boolean) -> Unit)? = null,
+    onRefreshStream: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -478,6 +479,8 @@ fun CoreMediaPlayer(
     }
     var retryTrigger by remember { mutableIntStateOf(0) }
 
+    val currentOnRefreshStream by rememberUpdatedState(onRefreshStream)
+
     val tryAdvanceFallbackOrQuality: (allowSourceRefresh: Boolean) -> Boolean = { allowSourceRefresh ->
         val currentBase = primaryQuality
         val nextFallbackIdx = activeFallbackIndex + 1
@@ -485,6 +488,13 @@ fun CoreMediaPlayer(
             currentBase != null && nextFallbackIdx < currentBase.fallbackCandidates.size -> {
                 PlayerSessionTracker.clearSession(activeExoPlayer)
                 activeFallbackIndex = nextFallbackIdx
+                true
+            }
+            allowSourceRefresh && currentOnRefreshStream != null && httpForceRefreshCount < 1 -> {
+                httpForceRefreshCount++
+                PlayerSessionTracker.clearSession(activeExoPlayer)
+                activeFallbackIndex = -1
+                currentOnRefreshStream?.invoke()
                 true
             }
             allowSourceRefresh && !currentBase?.sourcePageUrl.isNullOrBlank() && httpForceRefreshCount < 1 -> {
@@ -942,7 +952,13 @@ fun CoreMediaPlayer(
                     PlayerSessionTracker.clearSession(activeExoPlayer)
                     activeFallbackIndex = -1
                     httpForceRefreshCount = 0
-                    forceReResolveFromSource = !primaryQuality?.sourcePageUrl.isNullOrBlank()
+                    val customRefresh = currentOnRefreshStream
+                    if (customRefresh != null) {
+                        forceReResolveFromSource = false
+                        customRefresh()
+                    } else {
+                        forceReResolveFromSource = !primaryQuality?.sourcePageUrl.isNullOrBlank()
+                    }
                     if (isVrMode) {
                         isVrMode = false // Graceful fallback to 2D view on decoder failure
                     }
@@ -1286,7 +1302,8 @@ fun GoPlayer(
     showAllQualities: Boolean = false,
     onClose: () -> Unit,
     onTerminateAll: (() -> Unit)? = null,
-    onProgressUpdate: ((positionMs: Long, durationMs: Long, forcePersist: Boolean) -> Unit)? = null
+    onProgressUpdate: ((positionMs: Long, durationMs: Long, forcePersist: Boolean) -> Unit)? = null,
+    onRefreshStream: (() -> Unit)? = null
 ) {
     CoreMediaPlayer(
         mode = PlayerMode.FULLSCREEN,
@@ -1302,7 +1319,8 @@ fun GoPlayer(
         showAllQualities = showAllQualities,
         onClose = onClose,
         onTerminateAll = onTerminateAll,
-        onProgressUpdate = onProgressUpdate
+        onProgressUpdate = onProgressUpdate,
+        onRefreshStream = onRefreshStream
     )
 }
 
@@ -1326,6 +1344,7 @@ fun InlineCardPlayer(
     onFullscreenWithMode: ((currentPositionMs: Long, startInLandscape: Boolean) -> Unit)? = null,
     onEnterPip: ((currentPositionMs: Long) -> Unit)? = null,
     onProgressUpdate: ((positionMs: Long, durationMs: Long, forcePersist: Boolean) -> Unit)? = null,
+    onRefreshStream: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     CoreMediaPlayer(
@@ -1345,6 +1364,7 @@ fun InlineCardPlayer(
         onFullscreenWithMode = onFullscreenWithMode,
         onEnterPip = onEnterPip,
         onProgressUpdate = onProgressUpdate,
+        onRefreshStream = onRefreshStream,
         modifier = modifier
     )
 }

@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
@@ -151,19 +152,16 @@ fun Modifier.liquidGlassRimBorder(
 
 /**
  * Visual optics style for Liquid Glass circular and pill buttons across headers and bottom sheets.
- * - [CLASSIC]: Existing LiquidDroid translucent glass optics (default).
- * - [LENS]: Smoked dual-pole lens button matching the reference screenshot (symmetric top & bottom
- *   specular rim + soft inner bevel + meniscus glow fading to flat sides).
+ * - [LENS]: Smoked dual-pole lens button (symmetric top & bottom specular rim + soft inner bevel +
+ *   meniscus glow fading to flat sides).
  */
 enum class LiquidGlassButtonStyle(val id: String, val label: String) {
-    CLASSIC("classic", "Classic"),
     LENS("lens", "Lens");
 
     companion object {
-        val DEFAULT: LiquidGlassButtonStyle = CLASSIC
+        val DEFAULT: LiquidGlassButtonStyle = LENS
 
-        fun fromId(raw: String?): LiquidGlassButtonStyle =
-            entries.firstOrNull { it.id.equals(raw, ignoreCase = true) } ?: DEFAULT
+        fun fromId(@Suppress("UNUSED_PARAMETER") raw: String?): LiquidGlassButtonStyle = DEFAULT
     }
 }
 
@@ -221,105 +219,64 @@ private fun lensOuterRimBrush(isDark: Boolean): Brush {
 }
 
 /**
- * Applies Liquid Glass circular/pill button optics.
- * - [LiquidGlassButtonStyle.CLASSIC]: matches the collapsed active-tab button in [LiquidDroidNavigationBar].
- * - [LiquidGlassButtonStyle.LENS]: smoked dual-pole glass lens with symmetric top/bottom specular rims
- *   and soft inner meniscus glow fading cleanly to flat sides.
+ * Applies Liquid Glass circular/pill button optics using the Lens style:
+ * smoked dual-pole glass lens with symmetric top/bottom specular rims and soft inner meniscus glow
+ * fading cleanly to flat sides.
  */
 fun Modifier.liquidGlassCircleSurface(
-    hazeState: HazeState?,
+    @Suppress("UNUSED_PARAMETER") hazeState: HazeState?,
     isDark: Boolean,
-    diffusion: Float = LiquidGlassTokens.DefaultDiffusion,
+    @Suppress("UNUSED_PARAMETER") diffusion: Float = LiquidGlassTokens.DefaultDiffusion,
     reducedTransparency: Boolean = false,
     shape: Shape = CircleShape,
-    style: LiquidGlassButtonStyle = LiquidGlassButtonStyle.DEFAULT
+    @Suppress("UNUSED_PARAMETER") style: LiquidGlassButtonStyle = LiquidGlassButtonStyle.DEFAULT
+): Modifier = this
+    .shadow(
+        elevation = if (isDark) 2.dp else 4.dp,
+        shape = shape,
+        ambientColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.10f),
+        spotColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.10f),
+    )
+    .clip(shape)
+    .background(
+        if (reducedTransparency) {
+            if (isDark) Color(0xFF202020) else Color(0xFFF2F3F6)
+        } else {
+            lensBaseFill(isDark)
+        }
+    )
+    .background(lensInnerGlowBrush(isDark))
+    .border(width = 2.dp, brush = lensInnerBevelBrush(isDark), shape = shape)
+    .border(width = 0.85.dp, brush = lensOuterRimBrush(isDark), shape = shape)
+
+/**
+ * Shared modifier for circular and pill bottom-sheet buttons: applies [liquidGlassCircleSurface]
+ * when Glass Buttons are enabled (and [enabled] is true), otherwise falls back cleanly to
+ * [fallbackColor].
+ */
+@Composable
+fun Modifier.liquidGlassButtonSurface(
+    isDark: Boolean,
+    fallbackColor: Color,
+    shape: Shape = CircleShape,
+    enabled: Boolean = true
 ): Modifier {
-    if (style == LiquidGlassButtonStyle.LENS) {
-        return this
-            .shadow(
-                elevation = if (isDark) 2.dp else 4.dp,
-                shape = shape,
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.10f),
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.10f),
-            )
-            .clip(shape)
-            .background(
-                if (reducedTransparency) {
-                    if (isDark) Color(0xFF202020) else Color(0xFFF2F3F6)
-                } else {
-                    lensBaseFill(isDark)
-                }
-            )
-            .background(lensInnerGlowBrush(isDark))
-            .border(width = 2.dp, brush = lensInnerBevelBrush(isDark), shape = shape)
-            .border(width = 0.85.dp, brush = lensOuterRimBrush(isDark), shape = shape)
-    }
-
-    val clampedDiffusion = diffusion.coerceIn(0f, 1f)
-    val faceFill = LiquidGlassTokens.faceFill(isDark, clampedDiffusion)
-    val rimBrush = LiquidGlassTokens.rimBrushForDiffusion(isDark = isDark, diffusion = clampedDiffusion)
-    val blurDp = LiquidGlassTokens.blurDp(clampedDiffusion).dp
-
-    return this
-        .shadow(
-            elevation = if (isDark) 10.dp else 7.dp,
+    val useGlass = LocalLiquidGlassHeaderCircles.current && enabled
+    val diffusion = LocalLiquidGlassHeaderCirclesDiffusion.current
+    val style = LocalLiquidGlassButtonStyle.current
+    return if (useGlass) {
+        this.liquidGlassCircleSurface(
+            hazeState = null,
+            isDark = isDark,
+            diffusion = diffusion,
             shape = shape,
-            ambientColor = Color.Black.copy(alpha = if (isDark) 0.36f else 0.14f),
-            spotColor = Color.Black.copy(alpha = if (isDark) 0.36f else 0.14f),
+            style = style
         )
-        .clip(shape)
-        .then(
-            when {
-                reducedTransparency -> {
-                    Modifier.background(
-                        (if (isDark) Color(0xFF1C1C1E) else Color(0xFFF7F7F9)).copy(alpha = 1f)
-                    )
-                }
-                hazeState != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-                    Modifier.hazeChild(
-                        state = hazeState,
-                        shape = shape,
-                        style = HazeStyle(
-                            backgroundColor = if (isDark) Color(0xFF141416) else Color.White,
-                            tint = HazeTint(faceFill),
-                            blurRadius = blurDp,
-                            noiseFactor = 0.03f * clampedDiffusion,
-                        ),
-                    )
-                }
-                else -> {
-                    val baseAlpha = if (isDark) {
-                        (0.26f + 0.56f * clampedDiffusion).coerceIn(0.20f, 0.86f)
-                    } else {
-                        (0.34f + 0.52f * clampedDiffusion).coerceIn(0.28f, 0.88f)
-                    }
-                    val sheenTopAlpha = if (isDark) {
-                        (0.16f + 0.08f * (1f - clampedDiffusion)).coerceIn(0.08f, 0.28f)
-                    } else {
-                        (0.55f + 0.20f * (1f - clampedDiffusion)).coerceIn(0.35f, 0.78f)
-                    }
-                    Modifier
-                        .background(
-                            if (isDark) Color(0xFF1A1A1E).copy(alpha = baseAlpha)
-                            else Color.White.copy(alpha = baseAlpha)
-                        )
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.White.copy(alpha = sheenTopAlpha),
-                                    Color.Transparent,
-                                    (if (isDark) Color.White else Color.Black).copy(alpha = sheenTopAlpha * 0.18f),
-                                )
-                            )
-                        )
-                }
-            }
-        )
-        .then(
-            if (reducedTransparency) Modifier
-            else Modifier.background(faceFill.copy(alpha = faceFill.alpha * 0.65f))
-        )
-        .border(width = LiquidGlassTokens.RimBorderWidth, brush = rimBrush, shape = shape)
+    } else {
+        this
+            .clip(shape)
+            .background(fallbackColor)
+    }
 }
 
 @Immutable
