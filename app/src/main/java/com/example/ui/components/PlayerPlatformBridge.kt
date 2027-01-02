@@ -315,9 +315,22 @@ fun BindPlayerStateListener(
             private fun isBehindLiveWindow(error: Throwable?): Boolean {
                 var cur = error
                 while (cur != null) {
-                    if (cur is androidx.media3.exoplayer.source.BehindLiveWindowException) return true
-                    if (cur is PlaybackException && cur.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) return true
-                    if (cur.message?.contains("BehindLiveWindowException", ignoreCase = true) == true) return true
+                    if (cur is androidx.media3.exoplayer.source.BehindLiveWindowException ||
+                        cur is androidx.media3.exoplayer.hls.playlist.HlsPlaylistTracker.PlaylistStuckException ||
+                        cur is androidx.media3.exoplayer.hls.playlist.HlsPlaylistTracker.PlaylistResetException
+                    ) {
+                        return true
+                    }
+                    if (cur is PlaybackException && cur.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                        return true
+                    }
+                    val msg = cur.message.orEmpty()
+                    if (msg.contains("BehindLiveWindowException", ignoreCase = true) ||
+                        msg.contains("PlaylistStuck", ignoreCase = true) ||
+                        msg.contains("PlaylistReset", ignoreCase = true)
+                    ) {
+                        return true
+                    }
                     cur = cur.cause
                 }
                 return false
@@ -696,10 +709,14 @@ fun PreparePlayerMediaSource(
                 com.example.network.VideoResolvers.isPornhubUrl(sourcePageUrl) &&
                 (forceReResolveFromSource || isExplicitRetry || isExpiredSignedStream)
 
+            val isLocalP2pUrl = com.example.network.p2p.P2pTorrentEngine.isLocalP2pStreamUrl(url)
+            val shouldRefreshLocalP2p = isLocalP2pUrl && sourcePageUrl != null && (
+                forceReResolveFromSource || isExplicitRetry || !com.example.network.p2p.P2pTorrentEngine.isLocalP2pStreamAlive(url)
+            )
             val isAutoOrGenericExternal = quality.format.equals("AUTO", ignoreCase = true) ||
                 (forceReResolveFromSource && sourcePageUrl != null)
 
-            val needsDynamicResolution = shouldRefreshFromSourcePage || isAutoOrGenericExternal || (!isDirectStream && (
+            val needsDynamicResolution = shouldRefreshFromSourcePage || shouldRefreshLocalP2p || isAutoOrGenericExternal || (!isDirectStream && (
                 url.startsWith("magnet:", ignoreCase = true) ||
                 com.example.network.torrent.MagnetParser.parseHash(url) != null ||
                 com.example.network.VideoResolvers.isHosterUrl(url) ||
@@ -711,8 +728,8 @@ fun PreparePlayerMediaSource(
 
             val streamUrl = if (needsDynamicResolution) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    val targetRawUrl = if ((shouldRefreshFromSourcePage || forceReResolveFromSource) && sourcePageUrl != null) sourcePageUrl else url
-                    val shouldForce = shouldRefreshFromSourcePage || forceReResolveFromSource || isExplicitRetry
+                    val targetRawUrl = if ((shouldRefreshFromSourcePage || shouldRefreshLocalP2p || forceReResolveFromSource) && sourcePageUrl != null) sourcePageUrl else url
+                    val shouldForce = shouldRefreshFromSourcePage || shouldRefreshLocalP2p || forceReResolveFromSource || isExplicitRetry
                     if (shouldForce && com.example.network.VideoResolvers.isPornhubUrl(targetRawUrl)) {
                         com.example.network.VideoResolvers.invalidatePornhubCache(targetRawUrl)
                     }

@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -87,6 +88,7 @@ fun CoreMediaPlayer(
     lockInlinePortrait: Boolean = true,
     hideDefaultControls: Boolean = false,
     showAllQualities: Boolean = false,
+    streamReloadToken: Int = 0,
     onClose: () -> Unit,
     onTerminateAll: (() -> Unit)? = null,
     onFullscreen: ((currentPositionMs: Long) -> Unit)? = null,
@@ -514,6 +516,9 @@ fun CoreMediaPlayer(
                 true
             }
             allowSourceRefresh && currentOnRefreshStream != null && canRefreshByBudget -> {
+                ChaturbateMasterPlaylistCache.invalidate(currentBase?.url)
+                ChaturbateMasterPlaylistCache.invalidate(resolvedPlaybackUrl)
+                PlayerSessionTracker.clearSession(activeExoPlayer)
                 playerSession.liveSourceRefreshAttempts += 1
                 playerSession.lastLiveRefreshAttemptMs = nowMs
                 httpForceRefreshCount++
@@ -570,7 +575,6 @@ fun CoreMediaPlayer(
             tryAdvanceFallbackOrQuality(true, statusCode)
         },
         onError = { errTitle, details ->
-            isBuffering = false
             val isParsingOrFormatFailure = errTitle.contains("PARSING", ignoreCase = true) ||
                 errTitle.contains("UNRECOGNIZED", ignoreCase = true) ||
                 details.contains("UnrecognizedInputFormat", ignoreCase = true) ||
@@ -579,13 +583,16 @@ fun CoreMediaPlayer(
                 errTitle.contains("NETWORK", ignoreCase = true) ||
                 errTitle.contains("CONNECTION", ignoreCase = true) ||
                 errTitle.contains("IO_", ignoreCase = true) ||
+                errTitle.contains("SOURCE", ignoreCase = true) ||
                 details.contains("timeout", ignoreCase = true) ||
                 details.contains("Unable to connect", ignoreCase = true)
             if ((isParsingOrFormatFailure || isTransientNetworkFailure) &&
                 tryAdvanceFallbackOrQuality(true, null)
             ) {
+                isBuffering = true
                 return@BindPlayerStateListener
             }
+            isBuffering = false
             if (activeQualityIndex < qualities.lastIndex &&
                 (errTitle.contains("Codec", ignoreCase = true) || errTitle.contains("Decoder", ignoreCase = true) || errTitle.contains("Limits", ignoreCase = true) || errTitle.contains("Unsupported", ignoreCase = true))
             ) {
@@ -634,7 +641,7 @@ fun CoreMediaPlayer(
         subtitles = effectiveSubtitles,
         activeHeaders = activeHeaders,
         initialPositionMs = initialPositionMs,
-        retryTrigger = retryTrigger,
+        retryTrigger = retryTrigger + streamReloadToken,
         forceReResolveFromSource = forceReResolveFromSource,
         episodeHint = title.takeIf { it.isNotBlank() && it != "Media Stream" },
         onStreamResolved = { url, hdrs ->
@@ -965,16 +972,52 @@ fun CoreMediaPlayer(
             )
         }
 
-        // Buffering Animation - Clean centered circular loader
+        // Live P2P stream telemetry (shared between buffering status text and top-end indicator)
+        val activeP2pStats by com.example.network.p2p.P2pTorrentEngine.activeStreamStats.collectAsStateWithLifecycle()
+        val p2pSettingsConfig by com.example.network.p2p.P2pSettings.config.collectAsStateWithLifecycle()
+        val isCurrentUrlP2p = com.example.network.p2p.P2pTorrentEngine.isLocalP2pStreamUrl(
+            resolvedPlaybackUrl ?: primaryQuality?.url
+        )
+
+        // Buffering Animation - Clean centered circular loader (+ bare progress text for P2P warmup)
         if (isBuffering && errorMessage == null) {
-            AppCircularLoadingIndicator(
-                color = Color.White,
-                trackColor = Color.White.copy(alpha = 0.22f),
-                strokeWidth = 3.dp,
+            val bufferingText = if (isCurrentUrlP2p) {
+                activeP2pStats?.statusText?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
-                    .size(if (isFullscreen) 46.dp else 38.dp)
                     .align(Alignment.Center)
-            )
+                    .padding(horizontal = 24.dp)
+            ) {
+                AppCircularLoadingIndicator(
+                    color = Color.White,
+                    trackColor = Color.White.copy(alpha = 0.22f),
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(if (isFullscreen) 46.dp else 38.dp)
+                )
+                if (bufferingText != null && !isInPipMode) {
+                    Text(
+                        text = bufferingText,
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = if (isFullscreen) 13.sp else 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        maxLines = 2,
+                        style = androidx.compose.ui.text.TextStyle(
+                            shadow = androidx.compose.ui.graphics.Shadow(
+                                color = Color.Black.copy(alpha = 0.85f),
+                                offset = androidx.compose.ui.geometry.Offset(0f, 1f),
+                                blurRadius = 6f
+                            )
+                        ),
+                        modifier = Modifier.testTag("p2p_buffering_progress_text")
+                    )
+                }
+            }
         }
 
         // Error Dialog
@@ -986,11 +1029,14 @@ fun CoreMediaPlayer(
                     errorMessage = null
                     errorDetails = null
                     isBuffering = true
+                    ChaturbateMasterPlaylistCache.invalidate(primaryQuality?.url)
+                    ChaturbateMasterPlaylistCache.invalidate(resolvedPlaybackUrl)
                     com.example.network.debrid.DebridManager.invalidateCache(primaryQuality?.url)
                     com.example.network.debrid.DebridManager.invalidateCache(resolvedPlaybackUrl)
                     com.example.network.VideoResolvers.invalidatePornhubCache(
                         primaryQuality?.sourcePageUrl ?: primaryQuality?.url
                     )
+                    PlayerSessionTracker.clearSession(activeExoPlayer)
                     playerSession.resetRetryBudget()
                     activeFallbackIndex = -1
                     httpForceRefreshCount = 0
@@ -1000,11 +1046,11 @@ fun CoreMediaPlayer(
                         customRefresh()
                     } else {
                         forceReResolveFromSource = !primaryQuality?.sourcePageUrl.isNullOrBlank()
+                        retryTrigger++
                     }
                     if (isVrMode) {
                         isVrMode = false // Graceful fallback to 2D view on decoder failure
                     }
-                    retryTrigger++
                 },
                 onOpenExternal = {
                     openExternalVideoPlayer(context, resolvedPlaybackUrl ?: primaryQuality?.url, title, resolvedPlaybackHeaders)
@@ -1076,6 +1122,66 @@ fun CoreMediaPlayer(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
+            }
+        }
+
+        // Live P2P Seeders & Speed text-only indicator (no background layer)
+        val p2pBadgeText = remember(activeP2pStats, p2pSettingsConfig.showSeedersOverlay, isCurrentUrlP2p) {
+            val stats = activeP2pStats
+            if (isCurrentUrlP2p && stats != null && p2pSettingsConfig.showSeedersOverlay) {
+                val spd = com.example.downloads.DownloadStorage.formatSpeed(stats.downloadSpeedBytesPerSec)
+                buildString {
+                    append("${stats.seeders} Seeders")
+                    if (spd.isNotEmpty()) append(" • $spd")
+                }
+            } else {
+                null
+            }
+        }
+
+        AnimatedVisibility(
+            visible = p2pBadgeText != null && showControls && !isBuffering && switchingNotice == null && !isInPipMode && errorMessage == null,
+            enter = AppMotion.DefaultFadeIn,
+            exit = AppMotion.DefaultFadeOut,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .then(if (isFullscreen) Modifier.statusBarsPadding() else Modifier)
+                .padding(
+                    top = if (isFullscreen) 48.dp else 10.dp,
+                    end = if (isFullscreen && isLandscape) 20.dp else 12.dp
+                )
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.testTag("p2p_seeders_player_badge")
+            ) {
+                Text(
+                    text = "P2P",
+                    color = Color(0xFF38BDF8),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    style = androidx.compose.ui.text.TextStyle(
+                        shadow = androidx.compose.ui.graphics.Shadow(
+                            color = Color.Black.copy(alpha = 0.85f),
+                            offset = androidx.compose.ui.geometry.Offset(0f, 1f),
+                            blurRadius = 6f
+                        )
+                    )
+                )
+                Text(
+                    text = p2pBadgeText ?: "",
+                    color = Color.White,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    style = androidx.compose.ui.text.TextStyle(
+                        shadow = androidx.compose.ui.graphics.Shadow(
+                            color = Color.Black.copy(alpha = 0.85f),
+                            offset = androidx.compose.ui.geometry.Offset(0f, 1f),
+                            blurRadius = 6f
+                        )
+                    )
+                )
             }
         }
 
@@ -1345,6 +1451,7 @@ fun GoPlayer(
     exoPlayer: ExoPlayer? = null,
     lockInlinePortrait: Boolean = true,
     showAllQualities: Boolean = false,
+    streamReloadToken: Int = 0,
     onClose: () -> Unit,
     onTerminateAll: (() -> Unit)? = null,
     onProgressUpdate: ((positionMs: Long, durationMs: Long, forcePersist: Boolean) -> Unit)? = null,
@@ -1362,6 +1469,7 @@ fun GoPlayer(
         exoPlayer = exoPlayer,
         lockInlinePortrait = lockInlinePortrait,
         showAllQualities = showAllQualities,
+        streamReloadToken = streamReloadToken,
         onClose = onClose,
         onTerminateAll = onTerminateAll,
         onProgressUpdate = onProgressUpdate,
@@ -1384,6 +1492,7 @@ fun InlineCardPlayer(
     lockInlinePortrait: Boolean = true,
     hideDefaultControls: Boolean = false,
     showAllQualities: Boolean = false,
+    streamReloadToken: Int = 0,
     onClose: () -> Unit,
     onFullscreen: (currentPositionMs: Long) -> Unit,
     onFullscreenWithMode: ((currentPositionMs: Long, startInLandscape: Boolean) -> Unit)? = null,
@@ -1404,6 +1513,7 @@ fun InlineCardPlayer(
         lockInlinePortrait = lockInlinePortrait,
         hideDefaultControls = hideDefaultControls,
         showAllQualities = showAllQualities,
+        streamReloadToken = streamReloadToken,
         onClose = onClose,
         onFullscreen = onFullscreen,
         onFullscreenWithMode = onFullscreenWithMode,

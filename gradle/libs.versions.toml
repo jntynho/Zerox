@@ -29,12 +29,15 @@ iconsaxCompose = "1.0.1"
 workRuntimeKtx = "2.12.0"
 mlkitTextRecognitionPlayServices = "19.0.1"
 mlkitTextRecognitionCjkPlayServices = "16.0.1"
+libtorrent4j = "2.1.0-39"
 
 [libraries]
 mlkit-text-recognition = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition", version.ref = "mlkitTextRecognitionPlayServices" }
 mlkit-text-recognition-korean = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition-korean", version.ref = "mlkitTextRecognitionCjkPlayServices" }
 mlkit-text-recognition-japanese = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition-japanese", version.ref = "mlkitTextRecognitionCjkPlayServices" }
 mlkit-text-recognition-chinese = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition-chinese", version.ref = "mlkitTextRecognitionCjkPlayServices" }
+libtorrent4j-core = { group = "org.libtorrent4j", name = "libtorrent4j", version.ref = "libtorrent4j" }
+libtorrent4j-android-arm64 = { group = "org.libtorrent4j", name = "libtorrent4j-android-arm64", version.ref = "libtorrent4j" }
 iconsax-compose = { group = "io.github.yohannestz", name = "iconsax-compose", version.ref = "iconsaxCompose" }
 androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "workRuntimeKtx" }
 androidx-work-testing = { group = "androidx.work", name = "work-testing", version.ref = "workRuntimeKtx" }

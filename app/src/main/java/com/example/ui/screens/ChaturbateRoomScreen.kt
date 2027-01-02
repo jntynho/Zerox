@@ -133,6 +133,7 @@ fun ChaturbateRoomScreen(
     }
 
     var streamReloadNonce by remember { mutableIntStateOf(0) }
+    var resolvedStreamGeneration by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var details by remember { mutableStateOf<ChaturbateRoomDetails?>(null) }
@@ -167,10 +168,11 @@ fun ChaturbateRoomScreen(
         }
         isLoading = true
         loadError = null
-        val result = ChaturbateClient.fetchRoomDetails(room)
+        val result = ChaturbateClient.fetchRoomDetails(room, context = context)
         result.fold(
             onSuccess = { loaded ->
                 details = loaded
+                resolvedStreamGeneration++
                 playerVisible = loaded.isOnline && loaded.variants.isNotEmpty()
                 if (!loaded.isOnline || loaded.variants.isEmpty()) {
                     runCatching {
@@ -388,6 +390,7 @@ fun ChaturbateRoomScreen(
                                 defaultHeaders = currentDetails?.headers.orEmpty(),
                                 exoPlayer = sharedPlayer,
                                 showAllQualities = true,
+                                streamReloadToken = resolvedStreamGeneration,
                                 onClose = {
                                     runCatching { sharedPlayer.pause() }
                                     playerVisible = false
@@ -821,6 +824,7 @@ fun ChaturbateRoomScreen(
                 defaultHeaders = currentDetails?.headers.orEmpty(),
                 exoPlayer = sharedPlayer,
                 showAllQualities = true,
+                streamReloadToken = resolvedStreamGeneration,
                 onClose = { isFullscreen = false },
                 onRefreshStream = { streamReloadNonce++ }
             )

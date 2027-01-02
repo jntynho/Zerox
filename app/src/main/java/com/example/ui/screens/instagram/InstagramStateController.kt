@@ -1,9 +1,12 @@
 package com.example.ui.screens.instagram
 
 import android.app.Application
+import android.content.Context
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import org.json.JSONArray
+import org.json.JSONObject
 import com.example.network.InstagramApiResult
 import com.example.network.InstagramClient
 import com.example.network.InstagramFeedVariant
@@ -64,7 +67,9 @@ data class InstagramHubUiState(
     val activeStoryItems: List<InstagramStoryItem> = emptyList(),
     val isLoadingStoryItems: Boolean = false,
     val storyError: String? = null,
-    val togglingSaveIds: Set<String> = emptySet()
+    val togglingSaveIds: Set<String> = emptySet(),
+    val autoplayVideos: Boolean = true,
+    val recentSearches: List<String> = emptyList()
 )
 
 data class InstagramProfileUiState(
@@ -146,9 +151,129 @@ class InstagramViewModel(application: Application) : AndroidViewModel(applicatio
         private const val MAX_CACHED_PROFILES = 15
         private const val CACHE_TTL_MS = InstagramClient.CACHE_TTL_MS
         private const val MEDIA_UPGRADE_FAIL_COOLDOWN_MS = 2L * 60L * 1000L
+        private const val UI_PREFS_NAME = "instagram_ui_prefs_v1"
+        private const val KEY_AUTOPLAY_VIDEOS = "autoplay_videos"
+        private const val KEY_RECENT_SEARCHES = "recent_searches_json"
+        private const val KEY_SEEN_STORIES_PREFIX = "seen_stories_"
+        private const val MAX_RECENT_SEARCHES = 10
+        private const val MAX_SEEN_STORIES = 120
+    }
+
+    private val uiPrefs by lazy {
+        appContext.getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    private fun loadAutoplayPref(): Boolean = uiPrefs.getBoolean(KEY_AUTOPLAY_VIDEOS, true)
+
+    private fun loadRecentSearchesPref(): List<String> {
+        val raw = uiPrefs.getString(KEY_RECENT_SEARCHES, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optString(i).trim().removePrefix("@").lowercase()
+                    if (item.isNotBlank() && item !in this) add(item)
+                }
+            }.take(MAX_RECENT_SEARCHES)
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveRecentSearchesPref(list: List<String>) {
+        val arr = JSONArray()
+        list.take(MAX_RECENT_SEARCHES).forEach { arr.put(it) }
+        uiPrefs.edit().putString(KEY_RECENT_SEARCHES, arr.toString()).apply()
+    }
+
+    private fun loadSeenStoriesMap(dsUserId: String): MutableMap<String, Long> {
+        val map = mutableMapOf<String, Long>()
+        if (dsUserId.isBlank()) return map
+        val raw = uiPrefs.getString("$KEY_SEEN_STORIES_PREFIX$dsUserId", null).orEmpty()
+        if (raw.isBlank()) return map
+        runCatching {
+            val obj = JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optLong(k, 0L)
+                if (k.isNotBlank() && v > 0L) map[k] = v
+            }
+        }
+        return map
+    }
+
+    private fun persistSeenStory(dsUserId: String, targetUserId: String, seenTs: Long) {
+        if (dsUserId.isBlank() || targetUserId.isBlank() || seenTs <= 0L) return
+        val map = loadSeenStoriesMap(dsUserId)
+        val existing = map[targetUserId] ?: 0L
+        if (seenTs <= existing) return
+        map[targetUserId] = seenTs
+        val trimmed = if (map.size > MAX_SEEN_STORIES) {
+            map.entries.sortedByDescending { it.value }.take(MAX_SEEN_STORIES).associate { it.key to it.value }
+        } else map
+        val obj = JSONObject()
+        trimmed.forEach { (k, v) -> obj.put(k, v) }
+        uiPrefs.edit().putString("$KEY_SEEN_STORIES_PREFIX$dsUserId", obj.toString()).apply()
+    }
+
+    private fun clearSeenStoriesForAccount(dsUserId: String) {
+        if (dsUserId.isBlank()) return
+        uiPrefs.edit().remove("$KEY_SEEN_STORIES_PREFIX$dsUserId").apply()
+    }
+
+    private fun applyPersistedSeenStories(
+        dsUserId: String,
+        reels: List<InstagramStoryReel>
+    ): List<InstagramStoryReel> {
+        if (dsUserId.isBlank() || reels.isEmpty()) return reels
+        val seenMap = loadSeenStoriesMap(dsUserId)
+        if (seenMap.isEmpty()) return reels
+        return reels.map { reel ->
+            val persisted = seenMap[reel.user.id] ?: 0L
+            if (persisted > reel.seen) reel.copy(seen = maxOf(reel.seen, minOf(persisted, reel.latestReelMedia.takeIf { it > 0L } ?: persisted)))
+            else reel
+        }
+    }
+
+    fun setAutoplayVideos(enabled: Boolean) {
+        uiPrefs.edit().putBoolean(KEY_AUTOPLAY_VIDEOS, enabled).apply()
+        _hubState.update { it.copy(autoplayVideos = enabled) }
+    }
+
+    fun recordRecentSearch(rawUsername: String) {
+        val clean = rawUsername.trim().removePrefix("@").lowercase()
+        if (clean.isBlank()) return
+        val updated = buildList {
+            add(clean)
+            _hubState.value.recentSearches.forEach { existing ->
+                if (!existing.equals(clean, ignoreCase = true)) add(existing)
+            }
+        }.take(MAX_RECENT_SEARCHES)
+        saveRecentSearchesPref(updated)
+        _hubState.update { it.copy(recentSearches = updated) }
+    }
+
+    fun removeRecentSearch(rawUsername: String) {
+        val clean = rawUsername.trim().removePrefix("@").lowercase()
+        val updated = _hubState.value.recentSearches.filterNot { it.equals(clean, ignoreCase = true) }
+        saveRecentSearchesPref(updated)
+        _hubState.update { it.copy(recentSearches = updated) }
+    }
+
+    fun clearRecentSearches() {
+        saveRecentSearchesPref(emptyList())
+        _hubState.update { it.copy(recentSearches = emptyList()) }
     }
 
     init {
+        val initialAutoplay = loadAutoplayPref()
+        val initialRecents = loadRecentSearchesPref()
+        _hubState.update {
+            it.copy(
+                autoplayVideos = initialAutoplay,
+                recentSearches = initialRecents
+            )
+        }
         viewModelScope.launch {
             InstagramSessionStore.session.collect { latest ->
                 _hubState.update { if (it.session == latest) it else it.copy(session = latest) }
@@ -186,7 +311,7 @@ class InstagramViewModel(application: Application) : AndroidViewModel(applicatio
                     feedPosts = if (adoptFeed) snap.feedPosts else current.feedPosts,
                     feedNextMaxId = if (adoptFeed) snap.feedNextMaxId else current.feedNextMaxId,
                     feedMoreAvailable = if (adoptFeed) snap.feedMoreAvailable else current.feedMoreAvailable,
-                    storyReels = if (adoptStories) snap.storyReels else current.storyReels,
+                    storyReels = if (adoptStories) applyPersistedSeenStories(dsUserId, snap.storyReels) else current.storyReels,
                     savedPosts = if (adoptSaved) snap.savedPosts else current.savedPosts,
                     savedNextMaxId = if (adoptSaved) snap.savedNextMaxId else current.savedNextMaxId,
                     savedMoreAvailable = if (adoptSaved) snap.savedMoreAvailable else current.savedMoreAvailable
@@ -333,9 +458,13 @@ class InstagramViewModel(application: Application) : AndroidViewModel(applicatio
         feedCachedAtMs = 0L
         savedCachedAtMs = 0L
         variantFeedCache.clear()
+        val keepAutoplay = _hubState.value.autoplayVideos
+        val keepRecents = _hubState.value.recentSearches
         _hubState.value = InstagramHubUiState(
             session = nextSession,
-            savedAccounts = InstagramSessionStore.accounts.value
+            savedAccounts = InstagramSessionStore.accounts.value,
+            autoplayVideos = keepAutoplay,
+            recentSearches = keepRecents
         )
     }
 
@@ -378,6 +507,7 @@ class InstagramViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun removeAccount(dsUserId: String) {
+        clearSeenStoriesForAccount(dsUserId)
         val wasActive = _hubState.value.session.dsUserId == dsUserId
         val nextActive = InstagramSessionStore.removeAccount(appContext, dsUserId)
         if (wasActive) {
@@ -538,7 +668,7 @@ class InstagramViewModel(application: Application) : AndroidViewModel(applicatio
                     InstagramClient.markCacheUpdated()
                     _hubState.update {
                         it.copy(
-                            storyReels = storiesRes.data,
+                            storyReels = applyPersistedSeenStories(session.dsUserId, storiesRes.data),
                             isStoriesLoading = false,
                             storiesError = null
                         )
@@ -605,7 +735,7 @@ class InstagramViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                         if (adoptStories && bridgedStories != null) {
                             base.copy(
-                                storyReels = bridgedStories,
+                                storyReels = applyPersistedSeenStories(session.dsUserId, bridgedStories),
                                 isStoriesLoading = false,
                                 storiesError = null
                             )
@@ -745,7 +875,7 @@ class InstagramViewModel(application: Application) : AndroidViewModel(applicatio
                     InstagramClient.markCacheUpdated()
                     _hubState.update {
                         it.copy(
-                            storyReels = storiesRes.data,
+                            storyReels = applyPersistedSeenStories(session.dsUserId, storiesRes.data),
                             isStoriesLoading = false,
                             storiesError = null
                         )
@@ -980,10 +1110,25 @@ class InstagramViewModel(application: Application) : AndroidViewModel(applicatio
         return true
     }
 
+    fun openPreviousStoryReel(): Boolean {
+        val state = _hubState.value
+        val activeId = state.activeStoryReel?.user?.id ?: return false
+        val idx = state.storyReels.indexOfFirst { it.user.id == activeId }
+        if (idx <= 0) {
+            return false
+        }
+        val prev = state.storyReels[idx - 1]
+        openStoryForUser(prev.user, prev)
+        return true
+    }
+
     fun markStoryReelSeen(userId: String) {
+        val dsUserId = _hubState.value.session.dsUserId
+        var seenTimestampToPersist = 0L
         _hubState.update { state ->
             val updated = state.storyReels.map { reel ->
                 if (reel.user.id == userId && reel.latestReelMedia > reel.seen) {
+                    seenTimestampToPersist = maxOf(seenTimestampToPersist, reel.latestReelMedia)
                     reel.copy(seen = reel.latestReelMedia)
                 } else {
                     reel
@@ -991,10 +1136,14 @@ class InstagramViewModel(application: Application) : AndroidViewModel(applicatio
             }
             val updatedActive = state.activeStoryReel?.let { active ->
                 if (active.user.id == userId && active.latestReelMedia > active.seen) {
+                    seenTimestampToPersist = maxOf(seenTimestampToPersist, active.latestReelMedia)
                     active.copy(seen = active.latestReelMedia)
                 } else active
             }
             state.copy(storyReels = updated, activeStoryReel = updatedActive)
+        }
+        if (seenTimestampToPersist > 0L) {
+            persistSeenStory(dsUserId, userId, seenTimestampToPersist)
         }
     }
 

@@ -151,6 +151,8 @@ dependencies {
   implementation(libs.mlkit.text.recognition.korean)
   implementation(libs.mlkit.text.recognition.japanese)
   implementation(libs.mlkit.text.recognition.chinese)
+  implementation(libs.libtorrent4j.core)
+  implementation(libs.libtorrent4j.android.arm64)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

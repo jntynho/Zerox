@@ -153,7 +153,7 @@ class RealDebridProvider(private val apiKeyProvider: () -> String) : DebridProvi
         return when {
             statusCode in listOf(401, 403) && (errorCode == 8 || lower.contains("bad_token")) -> DebridErrorType.InvalidKey
             errorCode in listOf(9, 20) || lower.contains("permission_denied") || lower.contains("not_premium") || lower.contains("premium_needed") -> DebridErrorType.NotPremium
-            errorCode in listOf(21, 26, 29, 36) || lower.contains("active_downloads") || lower.contains("fair_usage") || lower.contains("traffic_exhausted") || lower.contains("ip_not_allowed") -> DebridErrorType.AccountLimit
+            errorCode in listOf(21, 22, 26, 29, 36) || lower.contains("active_downloads") || lower.contains("fair_usage") || lower.contains("traffic_exhausted") || lower.contains("ip_not_allowed") -> DebridErrorType.AccountLimit
             statusCode == 429 || errorCode == 34 || lower.contains("too_many_requests") -> DebridErrorType.RateLimited
             errorCode == 35 || lower.contains("infringing") -> DebridErrorType.Infringing
             errorCode == 24 || lower.contains("file_unavailable") || lower.contains("file_not_found") -> DebridErrorType.FileNotFound

@@ -48,6 +48,7 @@ class GoonyApplication : Application(), ImageLoaderFactory {
         super.onCreate()
         StashDbApiService.initialize(this)
         com.example.network.torrent.Xxxclub.initialize(this)
+        com.example.network.p2p.P2pSettings.initialize(this)
         com.example.util.CentralCacheRegistry.registerClearable {
             com.example.ui.components.StudioLogoContrastAnalyzer.clearMemoryCache()
             com.example.ui.components.SceneDominantColorExtractor.clearMemoryCache()
@@ -58,6 +59,7 @@ class GoonyApplication : Application(), ImageLoaderFactory {
                 // Pre-hydrate appearance preferences and AppMotion duration off the main thread so
                 // Frame 0 composition in GoonyTheme never stalls on SharedPreferences disk reads.
                 com.example.ui.theme.ThemeTintPreferences.hydrate(applicationContext)
+                com.example.network.p2p.P2pSettings.hydrate(applicationContext)
                 com.example.ui.components.CardBadgeAccentPreferences.hydrate(applicationContext)
                 com.example.ui.components.glass.LiquidGlassAppearancePreferences.hydrate(applicationContext)
                 com.example.ui.components.SceneDetailsCardStylePreferences.hydrate(applicationContext)

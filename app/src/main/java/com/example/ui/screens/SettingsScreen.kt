@@ -1163,6 +1163,9 @@ private fun SettingsIntegrationsUnifiedContent(
                 }
             )
 
+            // 1b. P2P Torrent Streaming
+            IntegrationsP2pSection(modifier = Modifier.fillMaxWidth())
+
             // 2. Metadata Providers
             Column {
                 SettingsSectionHeader(text = "Metadata Providers")

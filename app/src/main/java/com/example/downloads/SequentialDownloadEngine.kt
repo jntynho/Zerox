@@ -338,7 +338,51 @@ class SequentialDownloadEngine(
             if (!isStillRunnable(downloadDao, currentItem.id) || isStopped()) return
 
             if (resolvedResult.isFailure) {
-                val errMsg = resolvedResult.exceptionOrNull()?.message ?: "Failed to extract download link."
+                val err = resolvedResult.exceptionOrNull()
+                if (err is TriggerP2pDownloadException && MagnetParser.parseHash(sourceUri) != null) {
+                    val p2pOutcome = downloadViaP2p(
+                        item = currentItem,
+                        displayTitle = displayTitle,
+                        magnetUri = sourceUri,
+                        reason = err.reason,
+                        downloadDao = downloadDao
+                    )
+                    when (p2pOutcome) {
+                        is TransferOutcome.Completed -> {
+                            val updatedRows = downloadDao.markCompletedIfActive(
+                                id = currentItem.id,
+                                localFilePath = p2pOutcome.finalFile.absolutePath,
+                                finalSizeBytes = p2pOutcome.finalBytes,
+                                mimeType = p2pOutcome.mimeType
+                            )
+                            if (updatedRows > 0) {
+                                DownloadNotificationHelper.showCompletedNotification(
+                                    context = context.applicationContext,
+                                    downloadId = currentItem.id,
+                                    title = displayTitle,
+                                    sizeBytes = p2pOutcome.finalBytes
+                                )
+                            } else if (downloadDao.getStatusById(currentItem.id) == null) {
+                                runCatching { p2pOutcome.finalFile.delete() }
+                            }
+                            return
+                        }
+                        TransferOutcome.PausedOrRemoved -> return
+                        is TransferOutcome.Failed -> {
+                            if (!useBackupSource && currentItem.backupSourceUri.isNotBlank()) {
+                                useBackupSource = true
+                                continue
+                            }
+                            downloadDao.markFailedIfActive(currentItem.id, p2pOutcome.message)
+                            return
+                        }
+                        is TransferOutcome.ExpiredLinkRetry -> {
+                            downloadDao.markFailedIfActive(currentItem.id, p2pOutcome.reason)
+                            return
+                        }
+                    }
+                }
+                val errMsg = err?.message ?: "Failed to extract download link."
                 // Try backup quality (e.g., 4K <-> 1080p) once if available
                 if (!useBackupSource && currentItem.backupSourceUri.isNotBlank()) {
                     useBackupSource = true
@@ -607,6 +651,29 @@ class SequentialDownloadEngine(
 
         val isMagnet = MagnetParser.parseHash(sourceUri) != null
         if (isMagnet) {
+            val p2pCfg = com.example.network.p2p.P2pSettings.currentConfig()
+            val hasAnyDebridKey = settings.torboxApiKey.isNotBlank() || settings.realDebridApiKey.isNotBlank()
+            if (p2pCfg.enabled) {
+                resolutionFinished.set(true)
+                livePushJobRef.getAndSet(null)?.cancel()
+                com.example.network.p2p.P2pSettings.markDebridFallbackActive(false)
+                return@coroutineScope kotlin.Result.failure(
+                    TriggerP2pDownloadException("Starting P2P download...")
+                )
+            }
+            if (!hasAnyDebridKey && com.example.network.p2p.P2pSettings.shouldUseP2pOnDebridResult(
+                    hasAnyDebridKey = false,
+                    errorType = null
+                )
+            ) {
+                resolutionFinished.set(true)
+                livePushJobRef.getAndSet(null)?.cancel()
+                com.example.network.p2p.P2pSettings.markDebridFallbackActive(true)
+                return@coroutineScope kotlin.Result.failure(
+                    TriggerP2pDownloadException("No Debrid plan — switching to P2P...")
+                )
+            }
+
             val debridManager = DebridManager(
                 torboxKeyProvider = { settings.torboxApiKey },
                 realDebridKeyProvider = { settings.realDebridApiKey },
@@ -632,6 +699,7 @@ class SequentialDownloadEngine(
                     is DebridResult.Success -> {
                         resolutionFinished.set(true)
                         livePushJobRef.getAndSet(null)?.cancel()
+                        com.example.network.p2p.P2pSettings.markDebridFallbackActive(false)
                         val url = result.streamUrl.trim()
                         if (url.isBlank()) {
                             return@coroutineScope kotlin.Result.failure(IOException("Debrid returned an empty download URL."))
@@ -677,6 +745,29 @@ class SequentialDownloadEngine(
                         }
                         resolutionFinished.set(true)
                         livePushJobRef.getAndSet(null)?.cancel()
+                        if (com.example.network.p2p.P2pSettings.shouldUseP2pOnDebridResult(
+                                hasAnyDebridKey = hasAnyDebridKey,
+                                errorType = result.type
+                            )
+                        ) {
+                            com.example.network.p2p.P2pSettings.markDebridFallbackActive(true)
+                            val fallbackReason = when (result.type) {
+                                com.example.network.debrid.DebridErrorType.NotPremium ->
+                                    "Debrid expired — switching to P2P..."
+                                com.example.network.debrid.DebridErrorType.AccountLimit,
+                                com.example.network.debrid.DebridErrorType.RateLimited ->
+                                    "Debrid limit reached — switching to P2P..."
+                                com.example.network.debrid.DebridErrorType.InvalidKey ->
+                                    "Debrid key invalid — switching to P2P..."
+                                com.example.network.debrid.DebridErrorType.NotCached ->
+                                    "Not cached on Debrid — switching to P2P..."
+                                com.example.network.debrid.DebridErrorType.Timeout,
+                                com.example.network.debrid.DebridErrorType.Network ->
+                                    "Debrid unavailable — switching to P2P..."
+                                else -> "Debrid failed — switching to P2P download..."
+                            }
+                            return@coroutineScope kotlin.Result.failure(TriggerP2pDownloadException(fallbackReason))
+                        }
                         return@coroutineScope kotlin.Result.failure(IOException(result.message))
                     }
                 }
@@ -1437,5 +1528,101 @@ class SequentialDownloadEngine(
             lower.contains("502") ||
             lower.contains("503") ||
             lower.contains("504")
+    }
+
+    private class TriggerP2pDownloadException(val reason: String) : IOException(reason)
+
+    private suspend fun downloadViaP2p(
+        item: DownloadEntity,
+        displayTitle: String,
+        magnetUri: String,
+        reason: String,
+        downloadDao: DownloadDao
+    ): TransferOutcome {
+        if (downloadDao.updateInFlightStatus(
+                id = item.id,
+                status = DownloadStatus.DOWNLOADING,
+                statusDetail = reason
+            ) == 0
+        ) {
+            return TransferOutcome.PausedOrRemoved
+        }
+        onNotificationUpdate(displayTitle, reason, item.progressPercent, true)
+
+        val tempTarget = DownloadStorage.getFinalFile(context.applicationContext, item.id, "mp4")
+        var lastDbSync = 0L
+        var lastNotifSync = 0L
+
+        return try {
+            val (finalBytes, finalPath) = com.example.network.p2p.P2pTorrentEngine.downloadToFile(
+                context = context.applicationContext,
+                downloadId = item.id,
+                magnetOrHash = magnetUri,
+                destFile = tempTarget,
+                episodeHint = null,
+                isCancelled = { isStopped() || !isStillRunnable(downloadDao, item.id) },
+                onStatus = { downloaded, total, speed, pct, seeders, peers, filename ->
+                    val now = System.currentTimeMillis()
+                    val dbDue = now - lastDbSync >= PROGRESS_DB_SYNC_INTERVAL_MS
+                    val notifDue = now - lastNotifSync >= NOTIFICATION_SYNC_INTERVAL_MS
+                    if (!dbDue && !notifDue) return@downloadToFile
+
+                    val showSeeds = com.example.network.p2p.P2pSettings.currentConfig().showSeedersOverlay
+                    val speedStr = DownloadStorage.formatSpeed(speed)
+                    val detail = buildString {
+                        append("P2P")
+                        if (total > 0L) {
+                            append(" $pct%")
+                        }
+                        if (showSeeds) {
+                            append(" • $seeders Seeds")
+                        } else if (peers > 0 && total <= 0L) {
+                            append(" • $peers Peers")
+                        }
+                        if (speedStr.isNotEmpty()) {
+                            append(" • $speedStr")
+                        } else if (total <= 0L) {
+                            append(" • Finding metadata...")
+                        }
+                    }
+
+                    val quality = if (!filename.isNullOrBlank()) {
+                        inferQualityFromName(filename, item.preferredQuality, item.resolvedQualityLabel)
+                            .ifBlank { item.resolvedQualityLabel }
+                    } else {
+                        item.resolvedQualityLabel
+                    }
+
+                    if (dbDue) {
+                        lastDbSync = now
+                        downloadDao.updateProgress(
+                            id = item.id,
+                            downloadedBytes = downloaded,
+                            totalBytes = total,
+                            progressPercent = pct,
+                            speedBytesPerSec = speed,
+                            tempFilePath = tempTarget.absolutePath,
+                            resolvedQualityLabel = quality,
+                            statusDetail = detail
+                        )
+                    }
+                    if (notifDue) {
+                        lastNotifSync = now
+                        onNotificationUpdate(displayTitle, detail, pct, total <= 0L)
+                    }
+                }
+            )
+            val finalFile = File(finalPath)
+            val ext = DownloadStorage.detectExtension(finalFile.name, null, null)
+            TransferOutcome.Completed(
+                finalFile = finalFile,
+                finalBytes = finalBytes,
+                mimeType = DownloadStorage.mimeTypeForExtension(ext)
+            )
+        } catch (_: CancellationException) {
+            TransferOutcome.PausedOrRemoved
+        } catch (t: Throwable) {
+            TransferOutcome.Failed(t.message?.takeIf { it.isNotBlank() } ?: "P2P download failed.")
+        }
     }
 }

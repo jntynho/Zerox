@@ -1,10 +1,17 @@
 package com.example.ui.screens.instagram
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -17,6 +24,11 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -45,6 +57,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -78,6 +91,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -85,9 +101,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.decode.DataSource
 import coil.request.ImageRequest
@@ -125,6 +144,291 @@ private val StoryRingGradient = Brush.linearGradient(
 )
 
 internal val InstagramLikedColor = Color(0xFFFF3040)
+
+private val CAPTION_TOKEN_REGEX = Regex("""([@#][A-Za-z0-9_.]+)""")
+
+internal fun buildInstagramPostUrl(post: InstagramPost): String {
+    val code = post.code.trim()
+    if (code.isBlank()) return buildInstagramProfileUrl(post.owner.username)
+    val segment = if (post.isReel) "reel" else "p"
+    return "https://www.instagram.com/$segment/$code/"
+}
+
+internal fun buildInstagramProfileUrl(username: String): String {
+    val clean = username.trim().removePrefix("@")
+    return if (clean.isNotBlank()) "https://www.instagram.com/$clean/" else "https://www.instagram.com/"
+}
+
+internal fun copyInstagramText(context: Context, label: String, text: String, toastText: String) {
+    if (text.isBlank()) return
+    runCatching {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText(label, text))
+        Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
+    }
+}
+
+internal fun shareInstagramLink(context: Context, url: String, title: String) {
+    if (url.isBlank()) return
+    runCatching {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, url)
+        }
+        context.startActivity(Intent.createChooser(intent, title))
+    }.onFailure {
+        Toast.makeText(context, context.getString(R.string.instagram_cannot_open_instagram), Toast.LENGTH_SHORT).show()
+    }
+}
+
+internal fun openInstagramExternal(context: Context, url: String) {
+    if (url.isBlank()) return
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }.onFailure {
+        Toast.makeText(context, context.getString(R.string.instagram_cannot_open_instagram), Toast.LENGTH_SHORT).show()
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+internal fun InstagramPostOptionsSheet(
+    post: InstagramPost,
+    colors: SettingsColors,
+    onOpenProfile: ((String) -> Unit)? = null,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val postUrl = remember(post.code, post.isReel, post.owner.username) { buildInstagramPostUrl(post) }
+    val shareTitle = stringResource(R.string.instagram_share_link)
+    val linkCopiedMsg = stringResource(R.string.instagram_link_copied)
+    val captionCopiedMsg = stringResource(R.string.instagram_caption_copied)
+
+    SettingsModalBottomSheet(
+        title = "@${post.owner.username.ifBlank { "instagram" }}",
+        subtitle = postUrl.removePrefix("https://"),
+        onDismissRequest = onDismiss,
+        colors = colors
+    ) {
+        GroupedCard(colors = colors) {
+            SettingsBottomSheetOptionRow(
+                title = stringResource(R.string.instagram_copy_link),
+                iconRole = AppIconRole.URL_LINK,
+                onClick = {
+                    copyInstagramText(context, "Instagram link", postUrl, linkCopiedMsg)
+                    onDismiss()
+                },
+                colors = colors,
+                modifier = Modifier.testTag("instagram_option_copy_link")
+            )
+            SettingsDivider(colors = colors)
+            SettingsBottomSheetOptionRow(
+                title = shareTitle,
+                iconRole = AppIconRole.UPLOAD,
+                onClick = {
+                    onDismiss()
+                    shareInstagramLink(context, postUrl, shareTitle)
+                },
+                colors = colors,
+                modifier = Modifier.testTag("instagram_option_share_link")
+            )
+            SettingsDivider(colors = colors)
+            SettingsBottomSheetOptionRow(
+                title = stringResource(R.string.instagram_open_in_instagram),
+                iconRole = AppIconRole.OPEN_IN_NEW,
+                onClick = {
+                    onDismiss()
+                    openInstagramExternal(context, postUrl)
+                },
+                colors = colors,
+                modifier = Modifier.testTag("instagram_option_open_external")
+            )
+            if (post.caption.isNotBlank()) {
+                SettingsDivider(colors = colors)
+                SettingsBottomSheetOptionRow(
+                    title = stringResource(R.string.instagram_copy_caption),
+                    iconRole = AppIconRole.PASTE,
+                    onClick = {
+                        copyInstagramText(context, "Instagram caption", post.caption, captionCopiedMsg)
+                        onDismiss()
+                    },
+                    colors = colors,
+                    modifier = Modifier.testTag("instagram_option_copy_caption")
+                )
+            }
+            if (onOpenProfile != null && post.owner.username.isNotBlank()) {
+                SettingsDivider(colors = colors)
+                SettingsBottomSheetOptionRow(
+                    title = stringResource(R.string.instagram_view_profile),
+                    subtitle = "@${post.owner.username}",
+                    iconRole = AppIconRole.ACTOR,
+                    onClick = {
+                        onDismiss()
+                        onOpenProfile(post.owner.username)
+                    },
+                    colors = colors,
+                    modifier = Modifier.testTag("instagram_option_view_profile")
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+    }
+}
+
+/**
+ * Instagram-style two-finger pinch-to-zoom wrapper.
+ * Does NOT consume single-finger drags so HorizontalPager and LazyColumn scrolling stay untouched,
+ * and smoothly springs back to scale=1 when fingers lift.
+ */
+@Composable
+internal fun InstagramPinchZoomBox(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val scale = remember { Animatable(1f) }
+    val offsetX = remember { Animatable(0f) }
+    val offsetY = remember { Animatable(0f) }
+    val isZooming = scale.value > 1.01f
+    val scope = rememberCoroutineScope()
+
+    Box(
+        modifier = modifier
+            .zIndex(if (isZooming) 12f else 0f)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var pinchActive = false
+                    do {
+                        val event = awaitPointerEvent()
+                        val pressedCount = event.changes.count { it.pressed }
+                        if (pressedCount >= 2) {
+                            pinchActive = true
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            val targetScale = (scale.value * zoomChange).coerceIn(1f, 3.2f)
+                            val centroid = event.calculateCentroid(useCurrent = true)
+                            if (centroid != Offset.Unspecified) {
+                                val nextX = offsetX.value + panChange.x
+                                val nextY = offsetY.value + panChange.y
+                                scope.launch {
+                                    scale.snapTo(targetScale)
+                                    offsetX.snapTo(nextX)
+                                    offsetY.snapTo(nextY)
+                                }
+                            }
+                            event.changes.forEach { it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+
+                    if (pinchActive || scale.value > 1.001f) {
+                        scope.launch {
+                            val springSpec = spring<Float>(
+                                dampingRatio = 0.72f,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                            launch { scale.animateTo(1f, springSpec) }
+                            launch { offsetX.animateTo(0f, springSpec) }
+                            launch { offsetY.animateTo(0f, springSpec) }
+                        }
+                    }
+                }
+            }
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+                translationX = offsetX.value
+                translationY = offsetY.value
+            }
+    ) {
+        content()
+    }
+}
+
+/**
+ * Instagram-style caption with bold inline username prefix, clickable @mentions,
+ * and subtly tinted #hashtags.
+ */
+@Composable
+internal fun InstagramRichCaptionText(
+    username: String,
+    caption: String,
+    colors: SettingsColors,
+    accent: Color,
+    fontSize: TextUnit = 13.sp,
+    lineHeight: TextUnit = 18.sp,
+    maxLines: Int = Int.MAX_VALUE,
+    onMentionClick: (String) -> Unit,
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    onFallbackClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val mentionColor = remember(accent) { accent }
+    val hashtagColor = remember(colors.textSecondary) { colors.textSecondary }
+    val annotated = remember(username, caption, colors.textPrimary, mentionColor, hashtagColor) {
+        buildAnnotatedString {
+            if (username.isNotBlank()) {
+                withStyle(SpanStyle(color = colors.textPrimary, fontWeight = FontWeight.Bold)) {
+                    append(username)
+                }
+                append(" ")
+            }
+            var cursor = 0
+            CAPTION_TOKEN_REGEX.findAll(caption).forEach { match ->
+                if (match.range.first > cursor) {
+                    withStyle(SpanStyle(color = colors.textPrimary)) {
+                        append(caption.substring(cursor, match.range.first))
+                    }
+                }
+                val token = match.value
+                if (token.startsWith("@") && token.length > 1) {
+                    val handle = token.removePrefix("@").trimEnd('.')
+                    pushStringAnnotation(tag = "mention", annotation = handle)
+                    withStyle(SpanStyle(color = mentionColor, fontWeight = FontWeight.Medium)) {
+                        append(token)
+                    }
+                    pop()
+                } else {
+                    withStyle(SpanStyle(color = hashtagColor, fontWeight = FontWeight.Medium)) {
+                        append(token)
+                    }
+                }
+                cursor = match.range.last + 1
+            }
+            if (cursor < caption.length) {
+                withStyle(SpanStyle(color = colors.textPrimary)) {
+                    append(caption.substring(cursor))
+                }
+            }
+        }
+    }
+
+    var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+
+    Text(
+        text = annotated,
+        fontSize = fontSize,
+        lineHeight = lineHeight,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+        onTextLayout = { result ->
+            layoutResult = result
+            onTextLayout?.invoke(result)
+        },
+        modifier = modifier.pointerInput(annotated, onMentionClick, onFallbackClick) {
+            detectTapGestures { tapOffset ->
+                val layout = layoutResult ?: return@detectTapGestures
+                val charIdx = layout.getOffsetForPosition(tapOffset)
+                val mention = annotated.getStringAnnotations(tag = "mention", start = charIdx, end = charIdx)
+                    .firstOrNull()?.item
+                if (!mention.isNullOrBlank()) {
+                    onMentionClick(mention)
+                } else {
+                    onFallbackClick?.invoke()
+                }
+            }
+        }
+    )
+}
 
 /**
  * Elastic carousel page indicator dots where the active dot expands smoothly into a capsule.
@@ -326,12 +630,14 @@ internal fun InstagramTapToPlayVideoBox(
     allowPlayback: Boolean,
     colors: SettingsColors,
     accent: Color,
+    autoPlay: Boolean = false,
     onToggleMute: () -> Unit,
     onRequestUpgradeMedia: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val ctx = LocalContext.current
     var hasStartedPlaying by remember(postId, item.id) { mutableStateOf(false) }
+    var userManuallyPaused by remember(postId, item.id) { mutableStateOf(false) }
     var isWaitingForDash by remember(postId, item.id) { mutableStateOf(false) }
     var dashGateCompleted by remember(postId, item.id) { mutableStateOf(item.dashManifest.isNotBlank()) }
     var isPaused by remember(postId, item.id) { mutableStateOf(false) }
@@ -346,6 +652,19 @@ internal fun InstagramTapToPlayVideoBox(
     val canPlay = allowPlayback && (item.videoUrl.isNotBlank() || item.dashManifest.isNotBlank())
     val showVideoSurface = hasStartedPlaying && canPlay && (dashGateCompleted || item.dashManifest.isNotBlank())
 
+    // Optional muted autoplay when this card becomes the single active visible video
+    LaunchedEffect(autoPlay, allowPlayback, canPlay, userManuallyPaused) {
+        if (autoPlay && allowPlayback && canPlay && !userManuallyPaused) {
+            if (!hasStartedPlaying) {
+                hasStartedPlaying = true
+                onRequestUpgradeMedia()
+            }
+            isPaused = false
+        } else if (!allowPlayback && hasStartedPlaying) {
+            isPaused = true
+        }
+    }
+
     // Wait briefly (max 250ms) for DASH upgrade before starting progressive MP4 so tap-to-play feels instant
     LaunchedEffect(hasStartedPlaying, item.dashManifest) {
         if (!hasStartedPlaying) return@LaunchedEffect
@@ -359,12 +678,6 @@ internal fun InstagramTapToPlayVideoBox(
             kotlinx.coroutines.delay(250L)
             dashGateCompleted = true
             isWaitingForDash = false
-        }
-    }
-
-    LaunchedEffect(allowPlayback) {
-        if (!allowPlayback && hasStartedPlaying) {
-            isPaused = true
         }
     }
 
@@ -387,11 +700,14 @@ internal fun InstagramTapToPlayVideoBox(
                 indication = null,
                 onClick = {
                     if (!hasStartedPlaying) {
+                        userManuallyPaused = false
                         hasStartedPlaying = true
                         isPaused = false
                         onRequestUpgradeMedia()
                     } else {
-                        isPaused = !isPaused
+                        val nextPaused = !isPaused
+                        isPaused = nextPaused
+                        userManuallyPaused = nextPaused
                     }
                 }
             )
@@ -537,9 +853,9 @@ internal fun InstagramTapToPlayVideoBox(
             )
         }
 
-        // Mute toggle (above scrub zone so bottom-right corner remains clickable)
+        // Mute toggle (always visible once playback starts or in autoplay mode so user knows audio state)
         AnimatedVisibility(
-            visible = showVideoSurface,
+            visible = showVideoSurface || autoPlay,
             enter = scaleIn(initialScale = 0.85f, animationSpec = AppMotion.DefaultFloatSpec) +
                 fadeIn(animationSpec = AppMotion.DefaultFloatSpec),
             exit = scaleOut(targetScale = 0.85f, animationSpec = AppMotion.DefaultFloatSpec) +
@@ -653,15 +969,19 @@ internal fun InstagramPostCard(
     onToggleBookmark: (InstagramPost) -> Unit,
     onUpgradeMedia: (InstagramPost) -> Unit = {},
     hasUnseenStory: Boolean = post.owner.hasActiveStory,
+    autoPlayVideo: Boolean = false,
+    onOpenStory: ((InstagramPost) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isBetaPrivacy = LocalBetaTestPrivacy.current
     val shouldBlur = blurCovers || isBetaPrivacy
     val ctx = LocalContext.current
     val pagerState = rememberPagerState(pageCount = { post.mediaItems.size.coerceAtLeast(1) })
-    val targetAspect = post.mediaItems.getOrNull(pagerState.currentPage)?.aspectRatio
+    // Clamp feed media aspect ratio to Instagram's real feed bounds (4:5 portrait to 1.91:1 landscape)
+    val rawAspect = post.mediaItems.getOrNull(pagerState.currentPage)?.aspectRatio
         ?: post.mediaItems.firstOrNull()?.aspectRatio
         ?: 1f
+    val targetAspect = rawAspect.coerceIn(0.8f, 1.91f)
     val activeAspect by animateFloatAsState(
         targetValue = targetAspect,
         animationSpec = AppMotion.DefaultFloatSpec,
@@ -669,6 +989,7 @@ internal fun InstagramPostCard(
     )
     var captionExpanded by remember(post.id) { mutableStateOf(false) }
     var captionOverflowed by remember(post.id, post.caption) { mutableStateOf(false) }
+    var showOptionsSheet by remember(post.id) { mutableStateOf(false) }
     var bookmarkPulse by remember(post.id) { mutableStateOf(false) }
     val bookmarkScale by animateFloatAsState(
         targetValue = if (bookmarkPulse) 1.24f else 1f,
@@ -691,29 +1012,49 @@ internal fun InstagramPostCard(
             .background(colors.background)
             .testTag("instagram_post_card_${post.id}")
     ) {
-        // Author header
+        // Author header: avatar opens Story when active, username opens Profile, More opens real link sheet
+        val canOpenStory = post.owner.hasActiveStory && onOpenStory != null
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .minimumInteractiveComponentSize()
-                .clickable {
-                    val target = post.owner.username.ifBlank { post.owner.id }
-                    if (target.isNotBlank()) onOpenProfile(target)
-                }
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            InstagramAvatarWithRing(
-                imageUrl = post.owner.profilePicUrl,
-                fallbackText = post.owner.username,
-                size = 38.dp,
-                hasActiveStory = post.owner.hasActiveStory,
-                hasUnseenStory = hasUnseenStory,
-                colors = colors,
-                blurImages = shouldBlur
-            )
-            Column(modifier = Modifier.weight(1f)) {
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(CircleShape)
+                    .clickable {
+                        if (canOpenStory) {
+                            onOpenStory?.invoke(post)
+                        } else {
+                            val target = post.owner.username.ifBlank { post.owner.id }
+                            if (target.isNotBlank()) onOpenProfile(target)
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                InstagramAvatarWithRing(
+                    imageUrl = post.owner.profilePicUrl,
+                    fallbackText = post.owner.username,
+                    size = 36.dp,
+                    hasActiveStory = post.owner.hasActiveStory,
+                    hasUnseenStory = hasUnseenStory,
+                    colors = colors,
+                    blurImages = shouldBlur
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .clickable {
+                        val target = post.owner.username.ifBlank { post.owner.id }
+                        if (target.isNotBlank()) onOpenProfile(target)
+                    }
+                    .padding(vertical = 4.dp)
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -742,9 +1083,20 @@ internal fun InstagramPostCard(
                     Text(
                         text = timeLabel,
                         color = colors.textSecondary,
-                        fontSize = 11.5.sp
+                        fontSize = 11.sp
                     )
                 }
+            }
+            IconButton(
+                onClick = { showOptionsSheet = true },
+                modifier = Modifier.testTag("instagram_post_more_${post.id}")
+            ) {
+                Icon(
+                    imageVector = appIcon(AppIconRole.MORE_VERT),
+                    contentDescription = stringResource(R.string.instagram_more_options_cd),
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
 
@@ -771,6 +1123,7 @@ internal fun InstagramPostCard(
                         allowPlayback = isInlineVideoActive && pagerState.currentPage == pageIndex,
                         colors = colors,
                         accent = accent,
+                        autoPlay = autoPlayVideo && isInlineVideoActive && pagerState.currentPage == pageIndex,
                         onToggleMute = onToggleMute,
                         onRequestUpgradeMedia = {
                             if (post.mediaItems.any { it.isVideo && it.dashManifest.isBlank() }) {
@@ -794,7 +1147,7 @@ internal fun InstagramPostCard(
                     } else {
                         Modifier.fillMaxSize()
                     }
-                    Box(modifier = mediaBoxModifier) {
+                    InstagramPinchZoomBox(modifier = mediaBoxModifier) {
                         if (revealAlpha < 0.99f && !imageFailed && item.imageUrl.isNotBlank()) {
                             Box(
                                 modifier = Modifier
@@ -825,7 +1178,7 @@ internal fun InstagramPostCard(
                                     imageFailed = true
                                 },
                                 contentDescription = post.caption.take(80).ifBlank { post.owner.username },
-                                contentScale = ContentScale.FillWidth,
+                                contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer { alpha = revealAlpha }
@@ -947,7 +1300,13 @@ internal fun InstagramPostCard(
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .clickable { showOptionsSheet = true }
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .testTag("instagram_share_${post.id}")
                 ) {
                     Icon(
                         painter = painterResource(id = R.drawable.ic_share),
@@ -1020,22 +1379,26 @@ internal fun InstagramPostCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .animateContentSize(animationSpec = AppMotion.DefaultIntSizeSpec)
-                    .clickable(enabled = captionOverflowed || captionExpanded) {
-                        captionExpanded = !captionExpanded
-                    }
                     .padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = post.caption,
-                        color = colors.textPrimary,
+                    InstagramRichCaptionText(
+                        username = post.owner.username,
+                        caption = post.caption,
+                        colors = colors,
+                        accent = accent,
                         fontSize = 13.sp,
                         lineHeight = 18.sp,
-                        maxLines = if (captionExpanded) Int.MAX_VALUE else 4,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = if (captionExpanded) Int.MAX_VALUE else 3,
+                        onMentionClick = onOpenProfile,
                         onTextLayout = { layout ->
                             if (!captionExpanded) {
                                 captionOverflowed = layout.hasVisualOverflow
+                            }
+                        },
+                        onFallbackClick = {
+                            if (captionOverflowed || captionExpanded) {
+                                captionExpanded = !captionExpanded
                             }
                         }
                     )
@@ -1043,7 +1406,7 @@ internal fun InstagramPostCard(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(20.dp)
+                                .height(18.dp)
                                 .align(Alignment.BottomCenter)
                                 .background(
                                     Brush.verticalGradient(
@@ -1066,7 +1429,10 @@ internal fun InstagramPostCard(
                             color = colors.textSecondary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(top = 2.dp)
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable { captionExpanded = !captionExpanded }
+                                .padding(top = 2.dp)
                         )
                     }
                 }
@@ -1074,6 +1440,20 @@ internal fun InstagramPostCard(
         } else {
             Spacer(modifier = Modifier.height(6.dp))
         }
+
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = colors.divider.copy(alpha = 0.5f)
+        )
+    }
+
+    if (showOptionsSheet) {
+        InstagramPostOptionsSheet(
+            post = post,
+            colors = colors,
+            onOpenProfile = onOpenProfile,
+            onDismiss = { showOptionsSheet = false }
+        )
     }
 }
 
@@ -1126,7 +1506,7 @@ internal fun InstagramGridTile(
                 scaleX = pressScale
                 scaleY = pressScale
             }
-            .clip(RoundedCornerShape(3.dp))
+            .clip(RoundedCornerShape(1.dp))
             .background(palette.cardBg)
             .clickable(
                 interactionSource = interactionSource,

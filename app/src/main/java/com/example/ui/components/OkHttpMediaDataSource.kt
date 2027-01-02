@@ -15,10 +15,93 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.util.Locale
+
+/**
+ * Process-wide LRU in-memory cache for pre-probed HLS master playlists (primarily Chaturbate
+ * `/v1/edge/streams/.../llhls.m3u8?token=...`, whose signed JWE `token=` is single-use and returns
+ * HTTP 403 if fetched a second time by ExoPlayer).
+ *
+ * Only populated by [com.example.network.ChaturbateClient] with already-absolutized #EXTM3U
+ * master playlist content; non-Chaturbate streams never enter this cache.
+ */
+object ChaturbateMasterPlaylistCache {
+    data class Entry(
+        val effectiveUri: String,
+        val bytes: ByteArray,
+        val responseHeaders: Map<String, List<String>>,
+        val cachedAtMs: Long = System.currentTimeMillis()
+    )
+
+    private const val MAX_ENTRIES = 24
+    private const val TTL_MS = 15L * 60L * 1000L
+
+    private val entries = object : LinkedHashMap<String, Entry>(MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean {
+            return size > MAX_ENTRIES
+        }
+    }
+
+    private fun normalizeKey(url: String?): String =
+        url?.trim()?.substringBefore('#').orEmpty()
+
+    fun put(
+        requestUrl: String,
+        effectiveUri: String,
+        playlistText: String,
+        contentType: String = "application/vnd.apple.mpegurl"
+    ) {
+        val cleanText = playlistText.trimStart { it == '\uFEFF' || it.isWhitespace() }
+        if (!cleanText.startsWith("#EXTM3U")) return
+        val keyA = normalizeKey(requestUrl)
+        val keyB = normalizeKey(effectiveUri)
+        if (keyA.isBlank() && keyB.isBlank()) return
+        val entry = Entry(
+            effectiveUri = keyB.ifBlank { keyA },
+            bytes = cleanText.toByteArray(Charsets.UTF_8),
+            responseHeaders = mapOf("Content-Type" to listOf(contentType))
+        )
+        synchronized(entries) {
+            if (keyA.isNotBlank()) entries[keyA] = entry
+            if (keyB.isNotBlank() && keyB != keyA) entries[keyB] = entry
+        }
+    }
+
+    fun get(url: String?): Entry? {
+        val key = normalizeKey(url)
+        if (key.isBlank()) return null
+        val now = System.currentTimeMillis()
+        synchronized(entries) {
+            val entry = entries[key] ?: return null
+            if (now - entry.cachedAtMs > TTL_MS) {
+                entries.remove(key)
+                return null
+            }
+            return entry
+        }
+    }
+
+    fun invalidate(url: String?) {
+        val key = normalizeKey(url)
+        if (key.isBlank()) return
+        synchronized(entries) {
+            val removed = entries.remove(key)
+            if (removed != null && removed.effectiveUri != key) {
+                entries.remove(removed.effectiveUri)
+            }
+        }
+    }
+
+    fun clear() {
+        synchronized(entries) {
+            entries.clear()
+        }
+    }
+}
 
 /**
  * Media3 HttpDataSource backed by OkHttp (NetworkClient.mediaHttpClient).
@@ -45,20 +128,28 @@ class OkHttpMediaDataSource(
     private var activeCall: Call? = null
     private var response: Response? = null
     private var responseByteStream: InputStream? = null
+    private var cachedEffectiveUri: Uri? = null
+    private var cachedResponseHeaders: Map<String, List<String>> = emptyMap()
     private var opened: Boolean = false
     private var bytesToRead: Long = 0L
     private var bytesRead: Long = 0L
 
     override fun getUri(): Uri? {
-        return response?.request?.url?.toString()?.let { Uri.parse(it) } ?: dataSpec?.uri
+        return cachedEffectiveUri
+            ?: response?.request?.url?.toString()?.let { Uri.parse(it) }
+            ?: dataSpec?.uri
     }
 
     override fun getResponseCode(): Int {
-        return response?.code ?: -1
+        return if (cachedEffectiveUri != null) 200 else (response?.code ?: -1)
     }
 
     override fun getResponseHeaders(): Map<String, List<String>> {
-        return response?.headers?.toMultimap() ?: emptyMap()
+        return if (cachedEffectiveUri != null) {
+            cachedResponseHeaders
+        } else {
+            response?.headers?.toMultimap() ?: emptyMap()
+        }
     }
 
     override fun setRequestProperty(name: String, value: String) {
@@ -78,7 +169,41 @@ class OkHttpMediaDataSource(
         this.dataSpec = dataSpec
         bytesRead = 0L
         bytesToRead = 0L
+        cachedEffectiveUri = null
+        cachedResponseHeaders = emptyMap()
         transferInitializing(dataSpec)
+
+        val rawUriString = dataSpec.uri.toString()
+        val cachedMaster = ChaturbateMasterPlaylistCache.get(rawUriString)
+        if (cachedMaster != null) {
+            val allBytes = cachedMaster.bytes
+            val totalSize = allBytes.size.toLong()
+            if (dataSpec.position > totalSize) {
+                throw HttpDataSource.HttpDataSourceException(
+                    androidx.media3.datasource.DataSourceException(
+                        PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
+                    ),
+                    dataSpec,
+                    PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+                    HttpDataSource.HttpDataSourceException.TYPE_OPEN
+                )
+            }
+            val start = dataSpec.position.coerceAtLeast(0L).toInt()
+            val available = (allBytes.size - start).toLong().coerceAtLeast(0L)
+            val length = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                dataSpec.length.coerceAtMost(available).coerceAtLeast(0L)
+            } else {
+                available
+            }
+            response = null
+            responseByteStream = ByteArrayInputStream(allBytes, start, length.toInt())
+            bytesToRead = length
+            cachedEffectiveUri = Uri.parse(cachedMaster.effectiveUri)
+            cachedResponseHeaders = cachedMaster.responseHeaders
+            opened = true
+            transferStarted(dataSpec)
+            return bytesToRead
+        }
 
         val request = buildOkHttpRequest(dataSpec)
         val call = callFactory.newCall(request)
@@ -208,6 +333,8 @@ class OkHttpMediaDataSource(
         } else {
             closeConnectionQuietly()
         }
+        cachedEffectiveUri = null
+        cachedResponseHeaders = emptyMap()
         dataSpec = null
     }
 
@@ -336,6 +463,13 @@ class OkHttpMediaDataSource(
 
     companion object {
         /**
+         * Internal sentinel header indicating that caller-supplied minimal headers must be sent
+         * verbatim without injecting cross-origin Referer / Origin / Sec-* headers.
+         * Stripped automatically before sending requests on the wire.
+         */
+        const val HEADER_RAW_HEADERS = "X-Goony-Raw-Headers"
+
+        /**
          * Returns true if the URL belongs to a Pornhub media CDN host where
          * `www.pornhub.com` session cookies should NOT be forwarded cross-domain.
          */
@@ -359,30 +493,15 @@ class OkHttpMediaDataSource(
          */
         fun isChaturbateCdnHost(url: String): Boolean {
             val host = url.toHttpUrlOrNull()?.host?.lowercase(Locale.US)
-                ?: return url.contains("mmcdn.com", ignoreCase = true) ||
-                    url.contains("mmcdn.net", ignoreCase = true) ||
-                    url.contains("highwebmedia.com", ignoreCase = true) ||
-                    url.contains("doppiocdn.com", ignoreCase = true) ||
-                    url.contains("doppiocdn.net", ignoreCase = true) ||
-                    url.contains("doppiocdn.live", ignoreCase = true) ||
-                    url.contains("doppiocdn.org", ignoreCase = true) ||
-                    url.contains("doppiocdn.media", ignoreCase = true)
-            return host == "mmcdn.com" ||
-                host.endsWith(".mmcdn.com") ||
-                host == "mmcdn.net" ||
-                host.endsWith(".mmcdn.net") ||
-                host == "highwebmedia.com" ||
-                host.endsWith(".highwebmedia.com") ||
-                host == "doppiocdn.com" ||
-                host.endsWith(".doppiocdn.com") ||
-                host == "doppiocdn.net" ||
-                host.endsWith(".doppiocdn.net") ||
-                host == "doppiocdn.live" ||
-                host.endsWith(".doppiocdn.live") ||
-                host == "doppiocdn.org" ||
-                host.endsWith(".doppiocdn.org") ||
-                host == "doppiocdn.media" ||
-                host.endsWith(".doppiocdn.media")
+                ?: return url.contains("mmcdn.", ignoreCase = true) ||
+                    url.contains("highwebmedia.", ignoreCase = true) ||
+                    url.contains("doppiocdn.", ignoreCase = true)
+            return host.startsWith("mmcdn.") ||
+                host.contains(".mmcdn.") ||
+                host.startsWith("highwebmedia.") ||
+                host.contains(".highwebmedia.") ||
+                host.startsWith("doppiocdn.") ||
+                host.contains(".doppiocdn.")
         }
 
         /**
@@ -428,6 +547,12 @@ class OkHttpMediaDataSource(
             instanceHeaders.forEach { (k, v) -> putCaseInsensitive(k, v) }
             specHeaders.forEach { (k, v) -> putCaseInsensitive(k, v) }
 
+            val rawHeaderKey = merged.keys.firstOrNull { it.equals(HEADER_RAW_HEADERS, ignoreCase = true) }
+            val useRawHeaders = rawHeaderKey != null
+            if (rawHeaderKey != null) {
+                merged.remove(rawHeaderKey)
+            }
+
             if (merged.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
                 putCaseInsensitive("User-Agent", userAgent)
             }
@@ -453,6 +578,7 @@ class OkHttpMediaDataSource(
                 if (cookieKey != null) {
                     merged.remove(cookieKey)
                 }
+                if (!useRawHeaders) {
                 if (merged.keys.none { it.equals("Referer", ignoreCase = true) }) {
                     putCaseInsensitive("Referer", "https://chaturbate.com/")
                 }
@@ -514,6 +640,7 @@ class OkHttpMediaDataSource(
                         else -> "cross-site"
                     }
                     putCaseInsensitive("Sec-Fetch-Site", secFetchSite)
+                }
                 }
             }
 

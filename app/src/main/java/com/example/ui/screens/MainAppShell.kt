@@ -1160,14 +1160,32 @@ fun MainAppShell(viewModel: MainViewModel) {
                                         ) {},
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    AppCircularLoadingIndicator(
-                                        color = Color.White,
-                                        trackColor = Color.White.copy(alpha = 0.22f),
-                                        strokeWidth = 3.dp,
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(14.dp),
                                         modifier = Modifier
-                                            .size(46.dp)
                                             .align(Alignment.Center)
-                                    )
+                                            .padding(horizontal = 28.dp)
+                                    ) {
+                                        AppCircularLoadingIndicator(
+                                            color = Color.White,
+                                            trackColor = Color.White.copy(alpha = 0.22f),
+                                            strokeWidth = 3.dp,
+                                            modifier = Modifier.size(46.dp)
+                                        )
+                                        if (com.example.ui.components.isTorrentResolutionStatus(statusText)) {
+                                            Text(
+                                                text = statusText,
+                                                color = Color.White.copy(alpha = 0.92f),
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                                maxLines = 2,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                                modifier = Modifier.testTag("fullscreen_resolution_progress_text")
+                                            )
+                                        }
+                                    }
                                     TextButton(
                                         onClick = { viewModel.cancelVideoResolution() },
                                         modifier = Modifier

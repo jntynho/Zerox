@@ -1367,8 +1367,62 @@ object VideoResolvers {
         realDebridApiKey: String,
         debridOrder: DebridOrder = DebridOrder.AUTO,
         episodeHint: String? = null,
+        forceRefresh: Boolean = false,
         onProgressUpdate: ((String) -> Unit)? = null
     ): ResolvedVideo {
+        val isMagnetQuery = MagnetParser.parseHash(queryOrMagnet) != null
+        val hasAnyDebridKey = torboxApiKey.isNotBlank() || realDebridApiKey.isNotBlank()
+        val p2pCtx = com.example.network.p2p.P2pSettings.requireContext()
+        val p2pConfig = com.example.network.p2p.P2pSettings.currentConfig()
+
+        suspend fun resolveViaP2p(reasonPrefix: String): ResolvedVideo {
+            val ctx = p2pCtx
+                ?: throw Exception("P2P engine unavailable (application context missing).")
+            onProgressUpdate?.invoke(reasonPrefix)
+            val session = com.example.network.p2p.P2pTorrentEngine.startStream(
+                context = ctx,
+                magnetOrHash = queryOrMagnet,
+                episodeHint = episodeHint,
+                forceRestart = forceRefresh,
+                onProgressUpdate = onProgressUpdate
+            )
+            val qualityLabel = when {
+                session.filename.contains("2160p", ignoreCase = true) || session.filename.contains("4k", ignoreCase = true) -> "2160p P2P"
+                session.filename.contains("1080p", ignoreCase = true) -> "1080p P2P"
+                session.filename.contains("720p", ignoreCase = true) -> "720p P2P"
+                else -> "P2P Stream"
+            }
+            return ResolvedVideo(
+                title = session.filename.ifBlank { "P2P Stream" },
+                qualities = listOf(
+                    StreamQuality(
+                        quality = qualityLabel,
+                        url = session.streamUrl,
+                        format = session.format,
+                        isDefault = true,
+                        sourcePageUrl = queryOrMagnet
+                    )
+                )
+            )
+        }
+
+        // Fast path 1: user manually enabled P2P Engine — skip Debrid entirely
+        if (isMagnetQuery && p2pConfig.enabled) {
+            com.example.network.p2p.P2pSettings.markDebridFallbackActive(false)
+            return resolveViaP2p("Starting P2P stream...")
+        }
+
+        // Fast path 2: no Debrid key configured and auto-fallback is enabled
+        if (isMagnetQuery && !hasAnyDebridKey &&
+            com.example.network.p2p.P2pSettings.shouldUseP2pOnDebridResult(
+                hasAnyDebridKey = false,
+                errorType = null
+            )
+        ) {
+            com.example.network.p2p.P2pSettings.markDebridFallbackActive(true)
+            return resolveViaP2p("No Debrid plan — switching to P2P...")
+        }
+
         val debridManager = DebridManager(
             torboxKeyProvider = { torboxApiKey },
             realDebridKeyProvider = { realDebridApiKey },
@@ -1382,6 +1436,7 @@ object VideoResolvers {
         )
         when (result) {
             is DebridResult.Success -> {
+                com.example.network.p2p.P2pSettings.markDebridFallbackActive(false)
                 val filename = result.filename ?: "Debrid Stream"
                 val ext = MediaUrlValidator.mediaExtensionOf(filename)
                     ?: MediaUrlValidator.mediaExtensionOf(result.streamUrl)
@@ -1421,6 +1476,29 @@ object VideoResolvers {
                 )
             }
             is DebridResult.Error -> {
+                if (isMagnetQuery && com.example.network.p2p.P2pSettings.shouldUseP2pOnDebridResult(
+                        hasAnyDebridKey = hasAnyDebridKey,
+                        errorType = result.type
+                    )
+                ) {
+                    com.example.network.p2p.P2pSettings.markDebridFallbackActive(true)
+                    val reason = when (result.type) {
+                        com.example.network.debrid.DebridErrorType.NotPremium ->
+                            "Debrid expired — switching to P2P..."
+                        com.example.network.debrid.DebridErrorType.AccountLimit,
+                        com.example.network.debrid.DebridErrorType.RateLimited ->
+                            "Debrid limit reached — switching to P2P..."
+                        com.example.network.debrid.DebridErrorType.InvalidKey ->
+                            "Debrid key invalid — switching to P2P..."
+                        com.example.network.debrid.DebridErrorType.NotCached ->
+                            "Not cached on Debrid — switching to P2P..."
+                        com.example.network.debrid.DebridErrorType.Timeout,
+                        com.example.network.debrid.DebridErrorType.Network ->
+                            "Debrid unavailable — switching to P2P..."
+                        else -> "Debrid failed — switching to P2P..."
+                    }
+                    return resolveViaP2p(reason)
+                }
                 throw Exception("${result.providerName}: ${result.message}")
             }
         }
@@ -1453,6 +1531,7 @@ object VideoResolvers {
                     realDebridApiKey = realDebridApiKey,
                     debridOrder = debridOrder,
                     episodeHint = episodeHint,
+                    forceRefresh = forceRefresh,
                     onProgressUpdate = onProgressUpdate
                 )
             }

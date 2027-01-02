@@ -131,10 +131,10 @@ object PlayerFactory {
         val targetBytes = if (isLowRam) 16 * 1024 * 1024 else 28 * 1024 * 1024
         return DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 6_000,
+                /* minBufferMs = */ 4_000,
                 /* maxBufferMs = */ if (isLowRam) 16_000 else 24_000,
-                /* bufferForPlaybackMs = */ 1_500,
-                /* bufferForPlaybackAfterRebufferMs = */ 2_500
+                /* bufferForPlaybackMs = */ 1_000,
+                /* bufferForPlaybackAfterRebufferMs = */ 2_000
             )
             .setTargetBufferBytes(targetBytes)
             .setPrioritizeTimeOverSizeThresholds(true)
@@ -215,7 +215,16 @@ object PlayerFactory {
         val url = rawUrl.trim().substringBefore("#res=")
         val userAgent = headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value ?: DEFAULT_UA
 
-        val httpFactory = OkHttpMediaDataSource.Factory(com.example.network.NetworkClient.mediaHttpClient)
+        val isLocalP2pStream = com.example.network.p2p.P2pTorrentEngine.isLocalP2pStreamUrl(url)
+        val okHttpClient = if (isLocalP2pStream) {
+            com.example.network.NetworkClient.mediaHttpClient.newBuilder()
+                .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(48, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+        } else {
+            com.example.network.NetworkClient.mediaHttpClient
+        }
+        val httpFactory = OkHttpMediaDataSource.Factory(okHttpClient)
             .setUserAgent(userAgent)
 
         val customHeaders = HashMap<String, String>()
@@ -250,7 +259,8 @@ object PlayerFactory {
         val upstreamFactory = DefaultDataSource.Factory(context, httpFactory)
 
         val isLiveStream = OkHttpMediaDataSource.isLiveStreamUrl(url, isLiveHint = isLive)
-        val isLlHls = url.contains("llhls.m3u8", ignoreCase = true)
+        val isLlHls = url.contains("llhls.m3u8", ignoreCase = true) ||
+            url.contains("playlist_sfm4s.m3u8", ignoreCase = true)
 
         // For local files, large cloud debrid, live HLS, and direct file-hoster/CDN streams with custom headers, stream directly via upstream factory
         // to preserve session cookies/headers across Range requests and prevent caching stale live playlists in the 64MB LRU disk cache.
@@ -307,23 +317,13 @@ object PlayerFactory {
         val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(url))
 
         if (isLiveStream) {
-            val liveConfig = if (isLlHls) {
-                MediaItem.LiveConfiguration.Builder()
-                    .setTargetOffsetMs(4_000L)
-                    .setMinOffsetMs(1_500L)
-                    .setMaxOffsetMs(20_000L)
-                    .setMinPlaybackSpeed(0.96f)
-                    .setMaxPlaybackSpeed(1.04f)
-                    .build()
-            } else {
-                MediaItem.LiveConfiguration.Builder()
-                    .setTargetOffsetMs(8_000L)
-                    .setMinOffsetMs(3_000L)
-                    .setMaxOffsetMs(30_000L)
-                    .setMinPlaybackSpeed(0.97f)
-                    .setMaxPlaybackSpeed(1.03f)
-                    .build()
-            }
+            // Let Media3 HlsMediaSource derive live target/min/max offsets safely from the
+            // playlist's actual #EXT-X-TARGETDURATION & #EXT-X-SERVER-CONTROL rather than forcing
+            // hardcoded offsets that can exceed short 6-8s live sliding windows.
+            val liveConfig = MediaItem.LiveConfiguration.Builder()
+                .setMinPlaybackSpeed(if (isLlHls) 0.96f else 0.97f)
+                .setMaxPlaybackSpeed(if (isLlHls) 1.04f else 1.03f)
+                .build()
             mediaItemBuilder.setLiveConfiguration(liveConfig)
         }
 
@@ -391,7 +391,7 @@ object PlayerFactory {
         val mediaItem = mediaItemBuilder.build()
         return if (isHlsRequest && isLiveStream) {
             HlsMediaSource.Factory(dataSourceFactory)
-                .setAllowChunklessPreparation(true)
+                .setAllowChunklessPreparation(false)
                 .setLoadErrorHandlingPolicy(createLiveLoadErrorHandlingPolicy())
                 .createMediaSource(mediaItem)
         } else {

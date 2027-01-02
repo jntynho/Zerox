@@ -3176,8 +3176,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         resolveVideoJob = viewModelScope.launch(Dispatchers.IO) {
             _resolvingVideoStatus.value = when {
                 isMultiPartRequest && decodedParts.size >= 2 -> "Resolving ${decodedParts.size} parts..."
-                com.example.network.torrent.MagnetParser.parseHash(effectiveRawTarget) != null ->
-                    "Resolving torrent magnet via Debrid..."
+                com.example.network.torrent.MagnetParser.parseHash(effectiveRawTarget) != null -> {
+                    if (com.example.network.p2p.P2pSettings.currentConfig().enabled) {
+                        "Resolving torrent (Debrid / P2P)..."
+                    } else {
+                        "Resolving torrent magnet via Debrid..."
+                    }
+                }
                 else -> "Resolving media stream..."
             }
 
@@ -3222,6 +3227,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             firstPart.url.contains("rdb.so", ignoreCase = true) ||
                             firstPart.url.contains("torbox.app", ignoreCase = true) ||
                             firstPart.url.contains("tb-cdn.st", ignoreCase = true) ||
+                            com.example.network.p2p.P2pTorrentEngine.isLocalP2pStreamUrl(firstPart.url) ||
                             firstPart.format.equals("HLS", ignoreCase = true) ||
                             firstPart.format.equals("DASH", ignoreCase = true)
                         )
@@ -3433,7 +3439,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                val resolved = withTimeout(95_000L) {
+                val resolveTimeoutMs = if (com.example.network.torrent.MagnetParser.parseHash(resolvedPlayTarget) != null) {
+                    180_000L
+                } else {
+                    95_000L
+                }
+                val resolved = withTimeout(resolveTimeoutMs) {
                     VideoResolvers.resolve(
                         rawUrl = resolvedPlayTarget,
                         torboxApiKey = settingsEntity.torboxApiKey,
@@ -3558,6 +3569,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     primaryQuality.url.contains("rdb.so", ignoreCase = true) ||
                     primaryQuality.url.contains("torbox.app", ignoreCase = true) ||
                     primaryQuality.url.contains("tb-cdn.st", ignoreCase = true) ||
+                    com.example.network.p2p.P2pTorrentEngine.isLocalP2pStreamUrl(primaryQuality.url) ||
                     primaryQuality.format.equals("HLS", ignoreCase = true) ||
                     primaryQuality.format.equals("DASH", ignoreCase = true)
 
@@ -3673,6 +3685,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                _videoResolutionError.value = "Stream resolution timed out. Please check Seeders or Debrid status and try again."
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 _videoResolutionError.value = e.message ?: "Failed to resolve media stream"
@@ -3722,6 +3736,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             lastInlineCardId = null
         } else if (sharedPlayerDelegate.isInitialized()) {
             sharedPlayerManager.stopPlayer()
+            com.example.network.p2p.P2pTorrentEngine.stopActiveStream()
+        } else {
+            com.example.network.p2p.P2pTorrentEngine.stopActiveStream()
         }
     }
 
@@ -3742,6 +3759,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (sharedPlayerDelegate.isInitialized()) {
                 sharedPlayerManager.stopPlayer()
             }
+            com.example.network.p2p.P2pTorrentEngine.stopActiveStream()
         }
     }
 
@@ -3763,6 +3781,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (sharedPlayerDelegate.isInitialized()) {
             sharedPlayerManager.stopPlayer()
         }
+        com.example.network.p2p.P2pTorrentEngine.stopActiveStream()
     }
 
     var enteredPipFromInlineCard: Boolean = false

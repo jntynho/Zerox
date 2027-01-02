@@ -39,14 +39,18 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -64,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -78,17 +83,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import com.example.ui.components.appElasticOverscroll
 import com.example.network.InstagramClient
 import com.example.network.InstagramPost
 import com.example.ui.MainViewModel
 import com.example.ui.components.AppMotion
 import com.example.ui.components.ElasticTabHorizontalPager
 import com.example.ui.components.GroupedCard
+import com.example.ui.components.ProfilePicturePreviewModal
+import com.example.ui.components.ProfilePreviewAction
+import com.example.ui.components.ProfilePreviewImage
 import com.example.ui.components.SafeScreenBackHandler
 import com.example.ui.components.SettingsCircleIconButton
 import com.example.ui.components.SettingsColors
 import com.example.ui.components.SettingsTokens
+import com.example.ui.components.appElasticOverscroll
 import com.example.ui.components.rememberSettingsColors
 import com.example.ui.components.rememberSyncedTabPagerState
 import com.example.ui.theme.LocalAccentColor
@@ -133,14 +141,19 @@ fun InstagramProfileScreen(
     val displayTabIndex = if (pagerState.isScrollInProgress) pagerState.targetPage else selectedTabIndex
 
     var activePostViewerId by rememberSaveable(profileKey) { mutableStateOf<String?>(null) }
+    var activeViewerTabIndex by rememberSaveable(profileKey) { mutableIntStateOf(0) }
     var showLoginSheet by rememberSaveable { mutableStateOf(false) }
+    var showProfileMenu by remember { mutableStateOf(false) }
+    var showAvatarPreview by remember { mutableStateOf(false) }
+    var bioExpanded by remember(profileKey) { mutableStateOf(false) }
+    var bioOverflowed by remember(profileKey) { mutableStateOf(false) }
 
-    val displayedPosts = remember(profileState.posts, profileState.reels, displayTabIndex) {
-        if (displayTabIndex == 1) profileState.reels else profileState.posts
+    val displayedPosts = remember(profileState.posts, profileState.reels, activeViewerTabIndex) {
+        if (activeViewerTabIndex == 1) profileState.reels else profileState.posts
     }
 
     SafeScreenBackHandler(
-        enabled = activePostViewerId == null && hubState.activeStoryReel == null && !showLoginSheet,
+        enabled = activePostViewerId == null && hubState.activeStoryReel == null && !showLoginSheet && !showAvatarPreview,
         onBack = onBack
     )
 
@@ -229,6 +242,10 @@ fun InstagramProfileScreen(
                         .appHeaderBackground(colors.background)
                         .padding(top = statusTop)
                 ) {
+                    val headerUsername = profileState.user?.username?.ifBlank { profileKey } ?: profileKey
+                    val profileUrl = remember(headerUsername) { buildInstagramProfileUrl(headerUsername) }
+                    val copyLinkMsg = stringResource(R.string.instagram_link_copied)
+                    val shareProfileLabel = stringResource(R.string.instagram_share_profile)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -247,22 +264,86 @@ fun InstagramProfileScreen(
                                 modifier = Modifier.testTag("instagram_profile_back_button")
                             )
                         }
-                        Text(
-                            text = stringResource(R.string.instagram_profile_title),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp
-                            ),
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .padding(
                                     start = if (isRadialNavEnabled) 8.dp else 10.dp,
-                                    end = 10.dp
+                                    end = 8.dp
                                 )
-                        )
+                        ) {
+                            Text(
+                                text = if (headerUsername.isNotBlank()) "@$headerUsername" else stringResource(R.string.instagram_profile_title),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp
+                                ),
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (profileState.user?.isVerified == true) {
+                                Icon(
+                                    imageVector = appIcon(AppIconRole.VERIFIED),
+                                    contentDescription = stringResource(R.string.instagram_verified_cd),
+                                    tint = accent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        if (headerUsername.isNotBlank()) {
+                            Box {
+                                SettingsCircleIconButton(
+                                    icon = appIcon(AppIconRole.MORE_VERT),
+                                    contentDescription = stringResource(R.string.instagram_more_options_cd),
+                                    onClick = { showProfileMenu = true },
+                                    colors = colors,
+                                    modifier = Modifier.testTag("instagram_profile_menu_button")
+                                )
+                                DropdownMenu(
+                                    expanded = showProfileMenu,
+                                    onDismissRequest = { showProfileMenu = false },
+                                    containerColor = colors.cardContainer
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.instagram_copy_link), color = colors.textPrimary) },
+                                        leadingIcon = {
+                                            Icon(appIcon(AppIconRole.URL_LINK), null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            showProfileMenu = false
+                                            copyInstagramText(context, "Instagram profile", profileUrl, copyLinkMsg)
+                                        },
+                                        modifier = Modifier.testTag("instagram_profile_copy_link")
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(shareProfileLabel, color = colors.textPrimary) },
+                                        leadingIcon = {
+                                            Icon(appIcon(AppIconRole.UPLOAD), null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            showProfileMenu = false
+                                            shareInstagramLink(context, profileUrl, shareProfileLabel)
+                                        },
+                                        modifier = Modifier.testTag("instagram_profile_share_link")
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.instagram_open_in_instagram), color = colors.textPrimary) },
+                                        leadingIcon = {
+                                            Icon(appIcon(AppIconRole.OPEN_IN_NEW), null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            showProfileMenu = false
+                                            openInstagramExternal(context, profileUrl)
+                                        },
+                                        modifier = Modifier.testTag("instagram_profile_open_external")
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -358,9 +439,11 @@ fun InstagramProfileScreen(
                                                 ?: profileStoryReel?.hasUnseen
                                                 ?: hasStory
                                             val storyLabel = stringResource(R.string.instagram_profile_story_cd)
+                                            val previewAvatarLabel = stringResource(R.string.instagram_preview_avatar_cd)
+                                            val canPreviewAvatar = !hasStory && user.profilePicUrl.isNotBlank()
                                             Box(
-                                                modifier = if (hasStory) {
-                                                    Modifier
+                                                modifier = when {
+                                                    hasStory -> Modifier
                                                         .testTag("instagram_profile_story_avatar")
                                                         .clickable(
                                                             onClickLabel = storyLabel,
@@ -371,8 +454,13 @@ fun InstagramProfileScreen(
                                                                 )
                                                             }
                                                         )
-                                                } else {
-                                                    Modifier
+                                                    canPreviewAvatar -> Modifier
+                                                        .testTag("instagram_profile_preview_avatar")
+                                                        .clickable(
+                                                            onClickLabel = previewAvatarLabel,
+                                                            onClick = { showAvatarPreview = true }
+                                                        )
+                                                    else -> Modifier
                                                 }
                                             ) {
                                                 InstagramAvatarWithRing(
@@ -450,8 +538,35 @@ fun InstagramProfileScreen(
                                                     color = colors.textPrimary,
                                                     fontSize = 13.sp,
                                                     lineHeight = 18.sp,
-                                                    modifier = Modifier.padding(top = 4.dp)
+                                                    maxLines = if (bioExpanded) Int.MAX_VALUE else 3,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    onTextLayout = { layoutResult ->
+                                                        if (!bioExpanded && layoutResult.hasVisualOverflow) {
+                                                            bioOverflowed = true
+                                                        }
+                                                    },
+                                                    modifier = Modifier
+                                                        .padding(top = 4.dp)
+                                                        .then(
+                                                            if (bioOverflowed) {
+                                                                Modifier.clickable { bioExpanded = !bioExpanded }
+                                                            } else Modifier
+                                                        )
                                                 )
+                                                if (bioOverflowed) {
+                                                    Text(
+                                                        text = stringResource(
+                                                            if (bioExpanded) R.string.instagram_caption_less else R.string.instagram_caption_more
+                                                        ),
+                                                        color = colors.textSecondary,
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        modifier = Modifier
+                                                            .minimumInteractiveComponentSize()
+                                                            .clickable { bioExpanded = !bioExpanded }
+                                                            .padding(vertical = 2.dp)
+                                                    )
+                                                }
                                             }
                                             val safeExternalUrl = remember(user.externalUrl) {
                                                 val raw = user.externalUrl.trim()
@@ -481,6 +596,87 @@ fun InstagramProfileScreen(
                                                         color = accent,
                                                         fontSize = 12.5.sp,
                                                         fontWeight = FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        // Read-only follow status badge + Share profile pill row
+                                        val isOwnProfile = user.id.isNotBlank() && user.id == hubState.session.dsUserId
+                                        val profileUrl = remember(user.username) { buildInstagramProfileUrl(user.username.ifBlank { profileKey }) }
+                                        val shareProfileText = stringResource(R.string.instagram_share_profile)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (!isOwnProfile && user.id.isNotBlank()) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = if (user.isFollowedByViewer) accent.copy(alpha = 0.14f) else colors.buttonContainer,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(38.dp)
+                                                        .testTag("instagram_profile_follow_status")
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.Center,
+                                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                                    ) {
+                                                        if (user.isFollowedByViewer) {
+                                                            Icon(
+                                                                imageVector = appIcon(AppIconRole.CHECK),
+                                                                contentDescription = null,
+                                                                tint = accent,
+                                                                modifier = Modifier.size(16.dp).padding(end = 2.dp)
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = stringResource(
+                                                                if (user.isFollowedByViewer) {
+                                                                    R.string.instagram_following_badge
+                                                                } else {
+                                                                    R.string.instagram_not_following_badge
+                                                                }
+                                                            ),
+                                                            color = if (user.isFollowedByViewer) accent else colors.textSecondary,
+                                                            fontSize = 13.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Surface(
+                                                onClick = { shareInstagramLink(context, profileUrl, shareProfileText) },
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = colors.buttonContainer,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .minimumInteractiveComponentSize()
+                                                    .height(38.dp)
+                                                    .testTag("instagram_profile_share_button")
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = appIcon(AppIconRole.UPLOAD),
+                                                        contentDescription = null,
+                                                        tint = colors.textPrimary,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                    Text(
+                                                        text = shareProfileText,
+                                                        color = colors.textPrimary,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
@@ -523,11 +719,11 @@ fun InstagramProfileScreen(
                                                     .testTag("instagram_profile_tab_0"),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                Text(
-                                                    text = stringResource(R.string.instagram_tab_posts),
-                                                    fontWeight = if (displayTabIndex == 0) FontWeight.Bold else FontWeight.SemiBold,
-                                                    color = postsTabColor,
-                                                    fontSize = 14.sp
+                                                Icon(
+                                                    imageVector = appIcon(AppIconRole.DIRECTORY, isActive = displayTabIndex == 0),
+                                                    contentDescription = stringResource(R.string.instagram_tab_posts),
+                                                    tint = postsTabColor,
+                                                    modifier = Modifier.size(23.dp)
                                                 )
                                             }
 
@@ -543,11 +739,11 @@ fun InstagramProfileScreen(
                                                     .testTag("instagram_profile_tab_1"),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                Text(
-                                                    text = stringResource(R.string.instagram_tab_reels),
-                                                    fontWeight = if (displayTabIndex == 1) FontWeight.Bold else FontWeight.SemiBold,
-                                                    color = reelsTabColor,
-                                                    fontSize = 14.sp
+                                                Icon(
+                                                    imageVector = appIcon(AppIconRole.STUDIO, isActive = displayTabIndex == 1),
+                                                    contentDescription = stringResource(R.string.instagram_tab_reels),
+                                                    tint = reelsTabColor,
+                                                    modifier = Modifier.size(23.dp)
                                                 )
                                             }
                                         }
@@ -555,7 +751,7 @@ fun InstagramProfileScreen(
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(3.dp)
+                                                .height(1.5.dp)
                                                 .align(Alignment.BottomCenter)
                                         ) {
                                             Box(
@@ -567,7 +763,7 @@ fun InstagramProfileScreen(
                                             )
                                         }
                                     }
-                                    HorizontalDivider(color = colors.divider)
+                                    HorizontalDivider(thickness = 0.5.dp, color = colors.divider)
                                 }
                             }
 
@@ -723,9 +919,15 @@ fun InstagramProfileScreen(
                                                     InstagramNoticeCard(
                                                         title = if (page == 1) stringResource(R.string.instagram_no_reels_yet) else stringResource(R.string.instagram_no_posts_yet),
                                                         subtitle = if (page == 1) {
-                                                            "No reels were returned for @${user?.username.orEmpty().ifBlank { profileKey }}."
+                                                            stringResource(
+                                                                R.string.instagram_no_reels_for_fmt,
+                                                                user?.username.orEmpty().ifBlank { profileKey }
+                                                            )
                                                         } else {
-                                                            "No posts were returned for @${user?.username.orEmpty().ifBlank { profileKey }}."
+                                                            stringResource(
+                                                                R.string.instagram_no_posts_for_fmt,
+                                                                user?.username.orEmpty().ifBlank { profileKey }
+                                                            )
                                                         },
                                                         actionLabel = stringResource(R.string.instagram_common_refresh),
                                                         onAction = {
@@ -769,7 +971,10 @@ fun InstagramProfileScreen(
                                                             post = post,
                                                             colors = colors,
                                                             blurCovers = appSettings.blurCovers,
-                                                            onClick = { activePostViewerId = post.id },
+                                                            onClick = {
+                                                                activeViewerTabIndex = page
+                                                                activePostViewerId = post.id
+                                                            },
                                                             modifier = Modifier.animateItem(
                                                                 fadeInSpec = AppMotion.DefaultFloatSpec,
                                                                 placementSpec = AppMotion.DefaultIntOffsetSpec,
@@ -913,16 +1118,19 @@ fun InstagramProfileScreen(
         var retainedViewerId by remember { mutableStateOf<String?>(null) }
         var retainedViewerPosts by remember { mutableStateOf<List<InstagramPost>>(emptyList()) }
         var retainedViewerTitle by remember { mutableStateOf("") }
-        val activeViewerTitle = if (displayTabIndex == 1) {
+        var retainedViewerIsReels by remember { mutableStateOf(false) }
+        val activeViewerIsReels = activeViewerTabIndex == 1
+        val activeViewerTitle = if (activeViewerIsReels) {
             stringResource(R.string.instagram_tab_reels)
         } else {
             stringResource(R.string.instagram_tab_posts)
         }
-        LaunchedEffect(viewerId, displayedPosts, activeViewerTitle) {
+        LaunchedEffect(viewerId, displayedPosts, activeViewerTitle, activeViewerIsReels) {
             if (viewerId != null && displayedPosts.isNotEmpty()) {
                 retainedViewerId = viewerId
                 retainedViewerPosts = displayedPosts
                 retainedViewerTitle = activeViewerTitle
+                retainedViewerIsReels = activeViewerIsReels
             }
         }
         AnimatedVisibility(
@@ -934,30 +1142,52 @@ fun InstagramProfileScreen(
             val activeId = viewerId ?: retainedViewerId
             val activePosts = if (displayedPosts.isNotEmpty()) displayedPosts else retainedViewerPosts
             val activeTitle = if (displayedPosts.isNotEmpty()) activeViewerTitle else retainedViewerTitle
+            val isReelsViewer = if (viewerId != null) activeViewerIsReels else retainedViewerIsReels
             val storyReelByUserId = remember(hubState.storyReels) {
                 hubState.storyReels.associateBy { it.user.id }
             }
             if (activeId != null && activePosts.isNotEmpty()) {
-                InstagramFeedPostBrowser(
-                    posts = activePosts,
-                    initialPostId = activeId,
-                    title = activeTitle,
-                    session = hubState.session,
-                    colors = colors,
-                    accent = accent,
-                    blurCovers = appSettings.blurCovers,
-                    togglingSaveIds = hubState.togglingSaveIds,
-                    storyReelByUserId = storyReelByUserId,
-                    onOpenProfile = { nextUsername ->
-                        activePostViewerId = null
-                        if (!nextUsername.equals(profileKey, ignoreCase = true)) {
-                            onOpenProfile(nextUsername)
-                        }
-                    },
-                    onToggleBookmark = { igViewModel.toggleBookmark(it) },
-                    onUpgradeMedia = { igViewModel.upgradePostMediaIfNeeded(it) },
-                    onDismiss = { activePostViewerId = null }
-                )
+                if (isReelsViewer) {
+                    InstagramReelsViewer(
+                        posts = activePosts,
+                        initialPostId = activeId,
+                        session = hubState.session,
+                        colors = colors,
+                        accent = accent,
+                        blurCovers = appSettings.blurCovers,
+                        togglingSaveIds = hubState.togglingSaveIds,
+                        onOpenProfile = { nextUsername ->
+                            activePostViewerId = null
+                            if (!nextUsername.equals(profileKey, ignoreCase = true)) {
+                                onOpenProfile(nextUsername)
+                            }
+                        },
+                        onToggleBookmark = { igViewModel.toggleBookmark(it) },
+                        onUpgradeMedia = { igViewModel.upgradePostMediaIfNeeded(it) },
+                        onDismiss = { activePostViewerId = null }
+                    )
+                } else {
+                    InstagramFeedPostBrowser(
+                        posts = activePosts,
+                        initialPostId = activeId,
+                        title = activeTitle,
+                        session = hubState.session,
+                        colors = colors,
+                        accent = accent,
+                        blurCovers = appSettings.blurCovers,
+                        togglingSaveIds = hubState.togglingSaveIds,
+                        storyReelByUserId = storyReelByUserId,
+                        onOpenProfile = { nextUsername ->
+                            activePostViewerId = null
+                            if (!nextUsername.equals(profileKey, ignoreCase = true)) {
+                                onOpenProfile(nextUsername)
+                            }
+                        },
+                        onToggleBookmark = { igViewModel.toggleBookmark(it) },
+                        onUpgradeMedia = { igViewModel.upgradePostMediaIfNeeded(it) },
+                        onDismiss = { activePostViewerId = null }
+                    )
+                }
             }
         }
 
@@ -988,6 +1218,7 @@ fun InstagramProfileScreen(
                     colors = colors,
                     blurCovers = appSettings.blurCovers,
                     onRetry = { igViewModel.retryActiveStory() },
+                    onPreviousReel = { igViewModel.openPreviousStoryReel() },
                     onNextReel = { igViewModel.openNextStoryReel() },
                     onUpgradeStoryMedia = { userId, item -> igViewModel.upgradeStoryMediaIfNeeded(userId, item) },
                     onOpenProfile = { nextUsername ->
@@ -1016,6 +1247,38 @@ fun InstagramProfileScreen(
                     igViewModel.loadProfile(profileKey, force = true)
                 },
                 onDismiss = { showLoginSheet = false }
+            )
+        }
+
+        val previewUser = profileState.user
+        if (showAvatarPreview && previewUser != null && previewUser.profilePicUrl.isNotBlank()) {
+            val previewProfileUrl = remember(previewUser.username) {
+                buildInstagramProfileUrl(previewUser.username.ifBlank { profileKey })
+            }
+            val copyLabel = stringResource(R.string.instagram_copy_link)
+            val linkCopiedMsg = stringResource(R.string.instagram_link_copied)
+            val openExtLabel = stringResource(R.string.instagram_open_in_instagram)
+            ProfilePicturePreviewModal(
+                displayName = previewUser.fullName.ifBlank { "@${previewUser.username}" },
+                image = ProfilePreviewImage.Actor(rawUrl = previewUser.profilePicUrl),
+                actions = listOf(
+                    ProfilePreviewAction(
+                        label = copyLabel,
+                        icon = AppIconRole.URL_LINK,
+                        testTag = "instagram_avatar_preview_copy_link",
+                        onClick = {
+                            copyInstagramText(context, "Instagram profile", previewProfileUrl, linkCopiedMsg)
+                        }
+                    ),
+                    ProfilePreviewAction(
+                        label = openExtLabel,
+                        icon = AppIconRole.OPEN_IN_NEW,
+                        testTag = "instagram_avatar_preview_open_external",
+                        onClick = { openInstagramExternal(context, previewProfileUrl) }
+                    )
+                ),
+                onDismiss = { showAvatarPreview = false },
+                showImageSizeBadge = false
             )
         }
     }

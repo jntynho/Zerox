@@ -37,6 +37,11 @@
 -dontwarn org.codehaus.mojo.animal_sniffer.**
 -dontwarn kotlinx.coroutines.**
 
+# libtorrent4j JNI / SWIG classes
+-keep class org.libtorrent4j.** { *; }
+-keep class org.libtorrent4j.swig.** { *; }
+-dontwarn org.libtorrent4j.**
+
 # Size optimization: collapse internal package names and strip non-warning/error logs
 -repackageclasses 'o'
 -assumenosideeffects class android.util.Log {

@@ -86,14 +86,16 @@ private fun qualityTierRank(label: String): Int = when {
 fun resolveAllowedQualityLabel(raw: String, url: String = ""): String? {
     val lower = raw.lowercase().trim()
     val urlLower = url.lowercase()
+    val isP2p = lower.contains("p2p") || com.example.network.p2p.P2pTorrentEngine.isLocalP2pStreamUrl(url)
     return when {
         lower.contains("part") -> raw.trim()
         lower.contains("vr") -> "VR 360"
-        lower.contains("2160") || lower.contains("4k") || lower.contains("uhd") -> "2160p"
-        lower.contains("1440") || lower.contains("2k") || lower.contains("qhd") -> "1440p"
-        (lower.contains("1080") || urlLower.contains("1080i")) && (lower.contains("48fps") || lower.contains("60fps") || urlLower.contains("/1080i/")) -> "1080p 48fps"
-        lower.contains("1080") || lower.contains("fhd") || lower == "hd" -> "1080p"
-        lower.contains("720") -> "720p"
+        lower.contains("2160") || lower.contains("4k") || lower.contains("uhd") -> if (isP2p) "2160p P2P" else "2160p"
+        lower.contains("1440") || lower.contains("2k") || lower.contains("qhd") -> if (isP2p) "1440p P2P" else "1440p"
+        (lower.contains("1080") || urlLower.contains("1080i")) && (lower.contains("48fps") || lower.contains("60fps") || urlLower.contains("/1080i/")) -> if (isP2p) "1080p 48fps P2P" else "1080p 48fps"
+        lower.contains("1080") || lower.contains("fhd") || lower == "hd" -> if (isP2p) "1080p P2P" else "1080p"
+        lower.contains("720") -> if (isP2p) "720p P2P" else "720p"
+        isP2p -> "P2P Stream"
         lower.contains("480") || lower.contains("360") || lower.contains("240") || lower.contains("144") || lower.contains("auto") -> null
         urlLower.contains("2160") || urlLower.contains("4k") -> "2160p"
         urlLower.contains("1440") || urlLower.contains("2k") -> "1440p"
